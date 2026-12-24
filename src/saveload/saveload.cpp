@@ -33,6 +33,7 @@
 #include "../core/string_consumer.hpp"
 #include "../vehicle_base.h"
 #include "../company_func.h"
+#include "../console_func.h"
 #include "../timer/timer_game_economy.h"
 #include "../roadstop_base.h"
 #include "../linkgraph/linkgraph.h"
@@ -2727,6 +2728,13 @@ struct ZlibSaveFilter : SaveFilter {
  */
 static const lzma_stream _lzma_init = LZMA_STREAM_INIT;
 
+/**
+ * The default compression level, and the highest one compressed with several threads. They write a
+ * block only when it is done: above this level that takes so long that a joining client, which gets
+ * nothing meanwhile, gives up; and every thread costs hundreds of megabytes.
+ */
+static constexpr uint8_t LZMA_DEFAULT_LEVEL = 2;
+
 /** Filter without any compression. */
 struct LZMALoadFilter : LoadFilter {
 	lzma_stream lzma;                  ///< Stream state that we are reading from.
@@ -2770,7 +2778,21 @@ struct LZMALoadFilter : LoadFilter {
 	}
 };
 
-/** Filter using LZMA compression. */
+/**
+ * Number of threads to compress a savegame with: all processors but one, which the game keeps,
+ * and at most four, as each thread costs memory.
+ * @param processors The number of processor threads of this computer, 0 when unknown.
+ * @return The number of compression threads, 1 to 4.
+ */
+uint LZMAEncoderThreads(uint processors)
+{
+	return Clamp(processors, 2U, 5U) - 1;
+}
+
+/**
+ * Filter using LZMA compression.
+ * READ OUTSIDE: the unmodified game reads the .xz stream written here, in saves and when this build hosts.
+ */
 struct LZMASaveFilter : SaveFilter {
 	lzma_stream lzma; ///< Stream state that we are writing to.
 	uint8_t fwrite_buf[MEMORY_CHUNK_SIZE]; ///< Buffer for writing to the file.
@@ -2779,10 +2801,31 @@ struct LZMASaveFilter : SaveFilter {
 	 * Initialise this filter.
 	 * @param chain             The next filter in this chain.
 	 * @param compression_level The requested level of compression.
+	 * @param threads           The number of compression threads, used up to the default level.
 	 */
-	LZMASaveFilter(std::shared_ptr<SaveFilter> chain, uint8_t compression_level) : SaveFilter(std::move(chain)), lzma(_lzma_init)
+	LZMASaveFilter(std::shared_ptr<SaveFilter> chain, uint8_t compression_level, uint threads) : SaveFilter(std::move(chain)), lzma(_lzma_init)
 	{
-		if (lzma_easy_encoder(&this->lzma, compression_level, LZMA_CHECK_CRC32) != LZMA_OK) SlError(STR_GAME_SAVELOAD_ERROR_BROKEN_INTERNAL_ERROR, "cannot initialize compressor");
+		lzma_ret r;
+		if (threads > 1 && compression_level <= LZMA_DEFAULT_LEVEL) {
+			/* Independent blocks in one .xz stream, which every xz decoder reads. */
+			lzma_mt options{};
+			options.threads = threads;
+			options.preset = compression_level;
+			options.check = LZMA_CHECK_CRC32;
+			r = lzma_stream_encoder_mt(&this->lzma, &options);
+		} else {
+			r = lzma_easy_encoder(&this->lzma, compression_level, LZMA_CHECK_CRC32);
+		}
+		if (r != LZMA_OK) SlError(STR_GAME_SAVELOAD_ERROR_BROKEN_INTERNAL_ERROR, "cannot initialize compressor");
+	}
+
+	/**
+	 * Initialise this filter with as many threads as this computer allows.
+	 * @param chain             The next filter in this chain.
+	 * @param compression_level The requested level of compression.
+	 */
+	LZMASaveFilter(std::shared_ptr<SaveFilter> chain, uint8_t compression_level) : LZMASaveFilter(std::move(chain), compression_level, LZMAEncoderThreads(std::thread::hardware_concurrency()))
+	{
 	}
 
 	/** Clean up what we allocated. */
@@ -2814,7 +2857,9 @@ struct LZMASaveFilter : SaveFilter {
 			}
 			if (r == LZMA_STREAM_END) break;
 			if (r != LZMA_OK) SlError(STR_GAME_SAVELOAD_ERROR_BROKEN_INTERNAL_ERROR, "liblzma returned error code");
-		} while (this->lzma.avail_in || !this->lzma.avail_out);
+			/* When finishing, only the end of the stream says that all is written: with several
+			 * threads a call may return with room left in the buffer while blocks are still being made. */
+		} while (action == LZMA_FINISH || this->lzma.avail_in || !this->lzma.avail_out);
 	}
 
 	void Write(const uint8_t *buf, size_t size) override
@@ -2828,6 +2873,18 @@ struct LZMASaveFilter : SaveFilter {
 		this->chain->Finish();
 	}
 };
+
+/**
+ * Create an LZMA savegame compressor with a given number of threads.
+ * @param chain             The next filter in this chain.
+ * @param compression_level The requested level of compression.
+ * @param threads           The number of compression threads.
+ * @return The filter.
+ */
+std::shared_ptr<SaveFilter> CreateLZMASaveFilter(std::shared_ptr<SaveFilter> chain, uint8_t compression_level, uint threads)
+{
+	return std::make_shared<LZMASaveFilter>(std::move(chain), compression_level, threads);
+}
 
 #endif /* WITH_LIBLZMA */
 
@@ -2880,7 +2937,7 @@ static const SaveLoadFormat _saveload_formats[] = {
 	 * The next significant reduction in file size is at level 4, but that is already 4 times slower. Level 3 is primarily 50%
 	 * slower while not improving the filesize, while level 0 and 1 are faster, but don't reduce savegame size much.
 	 * It's OTTX and not e.g. OTTL because liblzma is part of xz-utils and .tar.xz is preferred over .tar.lzma. */
-	{CreateLoadFilter<LZMALoadFilter>, CreateSaveFilter<LZMASaveFilter>, "lzma", SAVEGAME_TAG_LZMA, 0, 2, 9},
+	{CreateLoadFilter<LZMALoadFilter>, CreateSaveFilter<LZMASaveFilter>, "lzma", SAVEGAME_TAG_LZMA, 0, LZMA_DEFAULT_LEVEL, 9},
 #else
 	{nullptr, nullptr, "lzma", SAVEGAME_TAG_LZMA, 0, 0, 0},
 #endif
@@ -3039,21 +3096,21 @@ static void SaveFileError()
 /**
  * We have written the whole game into memory, _memory_savegame, now find
  * and appropriate compressor and start writing to file.
+ * @param fmt The format to compress with.
+ * @param compression The compression level of that format.
  * @param threaded Whether to run the compression in the background or not.
  * @return SaveLoadResult::Ok when everything went okay, otherwise an error.
  */
-static SaveLoadResult SaveFileToDisk(bool threaded)
+static SaveLoadResult SaveFileToDisk(const SaveLoadFormat *fmt, uint8_t compression, bool threaded)
 {
 	try {
-		auto [fmt, compression] = GetSavegameFormat(_savegame_format);
-
 		/* We have written our stuff to memory, now write it to file! */
-		_sl.sf->Write(fmt.tag.data(), fmt.tag.size());
+		_sl.sf->Write(fmt->tag.data(), fmt->tag.size());
 
 		uint32_t version = TO_BE32(to_underlying(SAVEGAME_VERSION) << 16);
 		_sl.sf->Write(reinterpret_cast<uint8_t *>(&version), sizeof(version));
 
-		_sl.sf = fmt.init_write(_sl.sf, compression);
+		_sl.sf = fmt->init_write(_sl.sf, compression);
 		_sl.dumper->Flush(_sl.sf);
 
 		ClearSaveLoadState();
@@ -3082,6 +3139,16 @@ static SaveLoadResult SaveFileToDisk(bool threaded)
 	}
 }
 
+/**
+ * Whether a save is being written, so that a new one may not start yet.
+ * A threaded save counts until the main loop has handled its end.
+ * @return True while a save is in progress.
+ */
+bool IsSaveInProgress()
+{
+	return _sl.saveinprogress;
+}
+
 void WaitTillSaved()
 {
 	if (!_save_thread.joinable()) return;
@@ -3097,10 +3164,11 @@ void WaitTillSaved()
  * General tactics is to first save the game to memory, then write it to file
  * using the writer, either in threaded mode if possible, or single-threaded.
  * @param writer   The filter to write the savegame to.
+ * @param format   The format and compression level, from GetSavegameFormat.
  * @param threaded Whether to try to perform the saving asynchronously.
  * @return Return the result of the action. #SaveLoadResult::Ok or #SaveLoadResult::Error
  */
-static SaveLoadResult DoSave(std::shared_ptr<SaveFilter> writer, bool threaded)
+static SaveLoadResult DoSave(std::shared_ptr<SaveFilter> writer, std::pair<const SaveLoadFormat &, uint8_t> format, bool threaded)
 {
 	assert(!_sl.saveinprogress);
 
@@ -3114,10 +3182,12 @@ static SaveLoadResult DoSave(std::shared_ptr<SaveFilter> writer, bool threaded)
 
 	SaveFileStart();
 
-	if (!threaded || !StartNewThread(&_save_thread, "ottd:savegame", &SaveFileToDisk, true)) {
+	const auto &[fmt, compression] = format;
+	/* StartNewThread takes its arguments as temporaries only. */
+	if (!threaded || !StartNewThread(&_save_thread, "ottd:savegame", &SaveFileToDisk, &fmt, uint8_t{compression}, true)) {
 		if (threaded) Debug(Facility::Sl, Severity::Error, "Cannot create savegame thread, reverting to single-threaded mode...");
 
-		SaveLoadResult result = SaveFileToDisk(false);
+		SaveLoadResult result = SaveFileToDisk(&fmt, compression, false);
 		SaveFileDone();
 
 		return result;
@@ -3127,16 +3197,19 @@ static SaveLoadResult DoSave(std::shared_ptr<SaveFilter> writer, bool threaded)
 }
 
 /**
- * Save the game using a (writer) filter.
+ * Save the game using a (writer) filter, as the server does to send its map.
  * @param writer   The filter to write the savegame to.
+ * @param savegame_format How to compress, as "name" or "name:level"; an unusable one is reported and replaced by the default.
  * @param threaded Whether to try to perform the saving asynchronously.
  * @return Return the result of the action. #SaveLoadResult::Ok or #SaveLoadResult::Error
  */
-SaveLoadResult SaveWithFilter(std::shared_ptr<SaveFilter> writer, bool threaded)
+SaveLoadResult SaveWithFilter(std::shared_ptr<SaveFilter> writer, std::string_view savegame_format, bool threaded)
 {
 	try {
 		_sl.action = SaveLoadAction::Save;
-		return DoSave(std::move(writer), threaded);
+		auto format = GetSavegameFormat(savegame_format);
+		IConsolePrint(CC_INFO, "Compressing the map for a client with '{}:{}'.", format.first.name, format.second);
+		return DoSave(std::move(writer), format, threaded);
 	} catch (...) {
 		ClearSaveLoadState();
 		return SaveLoadResult::Error;
@@ -3216,6 +3289,8 @@ static SaveLoadResult DoLoad(std::shared_ptr<LoadFilter> reader, bool load_check
 	if (fmt->init_load == nullptr) {
 		SlError(STR_GAME_SAVELOAD_ERROR_BROKEN_INTERNAL_ERROR, fmt::format("Loader for '{}' is not available.", fmt->name));
 	}
+
+	Debug(Facility::Sl, Severity::Warning, "Loading a savegame compressed with '{}'", fmt->name);
 
 	_sl.lf = fmt->init_load(_sl.lf);
 	_sl.reader = std::make_unique<ReadBuffer>(_sl.lf);
@@ -3383,7 +3458,7 @@ SaveLoadResult SaveOrLoad(std::string_view filename, SaveLoadOperation fop, Deta
 			Debug(Facility::Desync, Severity::Error, "save: {:08x}; {:02x}; {}", TimerGameEconomy::date, TimerGameEconomy::date_fract, filename);
 			if (!_settings_client.gui.threaded_saves) threaded = false;
 
-			return DoSave(std::make_shared<FileWriter>(std::move(*fh)), threaded);
+			return DoSave(std::make_shared<FileWriter>(std::move(*fh)), GetSavegameFormat(_savegame_format), threaded);
 		}
 
 		/* LOAD game */

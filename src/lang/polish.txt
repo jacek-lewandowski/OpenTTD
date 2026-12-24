@@ -2993,6 +2993,11 @@ STR_NETWORK_ERROR_NOCONNECTION                                  :Przekroczono li
 STR_NETWORK_ERROR_NEWGRF_MISMATCH                               :Nie można nawiązać połączenia z powodu niezgodności NewGRF
 STR_NETWORK_ERROR_DESYNC                                        :Błąd synchronizacji gry sieciowej
 STR_NETWORK_ERROR_LOSTCONNECTION                                :Utracono połączenie z grą sieciową
+STR_NETWORK_ERROR_LOST_BEFORE_MAP                               :Pobieranie mapy jeszcze się nie zaczęło
+STR_NETWORK_ERROR_LOST_DOWNLOADING                              :Podczas pobierania mapy: odebrano {BYTES}
+STR_NETWORK_ERROR_LOST_DOWNLOADING_OF                           :Podczas pobierania mapy: odebrano {BYTES} z {BYTES}
+STR_NETWORK_ERROR_LOST_LOADING                                  :Podczas wczytywania mapy: odebrano całość, {BYTES}
+STR_NETWORK_ERROR_LOST_CATCHING_UP                              :Podczas nadrabiania gry: odebrano całą mapę, {BYTES}
 STR_NETWORK_ERROR_SAVEGAMEERROR                                 :Nie można wczytać zapisanej gry
 STR_NETWORK_ERROR_SERVER_START                                  :Nie można uruchomić serwera
 STR_NETWORK_ERROR_SERVER_ERROR                                  :Wykryto błąd protokołu i połączenie zostało zakończone
@@ -3009,7 +3014,7 @@ STR_NETWORK_ERROR_CHEATER                                       :Ułatwienia są
 STR_NETWORK_ERROR_TOO_MANY_COMMANDS                             :Wysyłano zbyt wiele poleceń do serwera
 STR_NETWORK_ERROR_TIMEOUT_PASSWORD                              :Wpisywanie hasła trwało zbyt długo
 STR_NETWORK_ERROR_TIMEOUT_COMPUTER                              :Twój komputer jest zbyt wolny, by nadążyć za serwerem
-STR_NETWORK_ERROR_TIMEOUT_MAP                                   :Twój komputer zbyt długo pobierał mapę
+STR_NETWORK_ERROR_TIMEOUT_MAP                                   :Podczas pobierania mapy Twoje połączenie było zbyt wolne albo przestało działać
 STR_NETWORK_ERROR_TIMEOUT_JOIN                                  :Twój komputer zbyt długo łączył się z serwerem
 STR_NETWORK_ERROR_INVALID_CLIENT_NAME                           :Twoja nazwa gracza jest nieprawidłowa
 
@@ -3037,7 +3042,7 @@ STR_NETWORK_ERROR_CLIENT_SERVER_FULL                            :serwer jest pe�
 STR_NETWORK_ERROR_CLIENT_TOO_MANY_COMMANDS                      :wysyłał zbyt wiele komend
 STR_NETWORK_ERROR_CLIENT_TIMEOUT_PASSWORD                       :nie otrzymano hasła w odpowiednim czasie
 STR_NETWORK_ERROR_CLIENT_TIMEOUT_COMPUTER                       :przekroczono czas
-STR_NETWORK_ERROR_CLIENT_TIMEOUT_MAP                            :pobieranie mapy trwało zbyt długo
+STR_NETWORK_ERROR_CLIENT_TIMEOUT_MAP                            :zbyt wolne połączenie przy pobieraniu mapy
 STR_NETWORK_ERROR_CLIENT_TIMEOUT_JOIN                           :przetwarzanie mapy trwało za długo
 STR_NETWORK_ERROR_CLIENT_INVALID_CLIENT_NAME                    :nieprawidłowa nazwa klienta
 

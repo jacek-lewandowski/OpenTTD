@@ -43,7 +43,7 @@ NetworkRecvStatus NetworkGameSocketHandler::CloseConnection([[maybe_unused]] boo
 		ClientNetworkEmergencySave();
 		_switch_mode = SwitchMode::Menu;
 		_networking = false;
-		ShowErrorMessage(GetEncodedString(STR_NETWORK_ERROR_LOSTCONNECTION), {}, WarningLevel::Critical);
+		ShowClientConnectionLostError();
 
 		return this->CloseConnection(NetworkRecvStatus::ClientQuit);
 	}
@@ -82,6 +82,7 @@ NetworkRecvStatus NetworkGameSocketHandler::HandlePacket(Packet &p)
 		case PacketGameType::ServerMapSize: return this->ReceiveServerMapSize(p);
 		case PacketGameType::ServerMapData: return this->ReceiveServerMapData(p);
 		case PacketGameType::ServerMapDone: return this->ReceiveServerMapDone(p);
+		case PacketGameType::ClientMapProgress: return this->ReceiveClientMapProgress(p);
 		case PacketGameType::ClientMapOk: return this->ReceiveClientMapOk(p);
 		case PacketGameType::ServerClientJoined: return this->ReceiveServerClientJoined(p);
 		case PacketGameType::ServerFrame: return this->ReceiveServerFrame(p);
@@ -161,6 +162,7 @@ NetworkRecvStatus NetworkGameSocketHandler::ReceiveServerMapBegin(Packet &) { re
 NetworkRecvStatus NetworkGameSocketHandler::ReceiveServerMapSize(Packet &) { return this->ReceiveInvalidPacket(PacketGameType::ServerMapSize); }
 NetworkRecvStatus NetworkGameSocketHandler::ReceiveServerMapData(Packet &) { return this->ReceiveInvalidPacket(PacketGameType::ServerMapData); }
 NetworkRecvStatus NetworkGameSocketHandler::ReceiveServerMapDone(Packet &) { return this->ReceiveInvalidPacket(PacketGameType::ServerMapDone); }
+NetworkRecvStatus NetworkGameSocketHandler::ReceiveClientMapProgress(Packet &) { return this->ReceiveInvalidPacket(PacketGameType::ClientMapProgress); }
 NetworkRecvStatus NetworkGameSocketHandler::ReceiveClientMapOk(Packet &) { return this->ReceiveInvalidPacket(PacketGameType::ClientMapOk); }
 NetworkRecvStatus NetworkGameSocketHandler::ReceiveServerClientJoined(Packet &) { return this->ReceiveInvalidPacket(PacketGameType::ServerClientJoined); }
 NetworkRecvStatus NetworkGameSocketHandler::ReceiveServerFrame(Packet &) { return this->ReceiveInvalidPacket(PacketGameType::ServerFrame); }

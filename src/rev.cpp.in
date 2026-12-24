@@ -26,9 +26,9 @@ bool IsReleasedVersion()
  * The text version of OpenTTD's revision.
  * This will be either
  * - "<tag>", like "<major>.<minor>.<build>[-RC<rc>]",
- * - "<commitdate>-g<shorthash><modified>" in "master",
- * - "<commitdate>-<branch>-g<shorthash><modified>" in other branches, or
- * - "norev0000", if the version is unknown.
+ * - "<commitdate>-g<shorthash><modified>" in "master", or
+ * - "<commitdate>-<branch>-g<shorthash><modified>" in other branches.
+ * A tree without version data is not built at all (see FindVersion.cmake).
  *
  * The major, minor and build are the numbers that describe releases of
  * OpenTTD (like 0.5.3). "-RC" is used to flag release candidates.

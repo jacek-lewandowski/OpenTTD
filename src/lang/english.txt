@@ -2634,6 +2634,11 @@ STR_NETWORK_ERROR_NOCONNECTION                                  :Connection to t
 STR_NETWORK_ERROR_NEWGRF_MISMATCH                               :Could not connect due to NewGRF mismatch
 STR_NETWORK_ERROR_DESYNC                                        :Network-Game synchronisation failed
 STR_NETWORK_ERROR_LOSTCONNECTION                                :Network-Game connection lost
+STR_NETWORK_ERROR_LOST_BEFORE_MAP                               :The download of the map had not begun
+STR_NETWORK_ERROR_LOST_DOWNLOADING                              :While downloading the map: {BYTES} received
+STR_NETWORK_ERROR_LOST_DOWNLOADING_OF                           :While downloading the map: {BYTES} of {BYTES} received
+STR_NETWORK_ERROR_LOST_LOADING                                  :While loading the map: all {BYTES} had arrived
+STR_NETWORK_ERROR_LOST_CATCHING_UP                              :While catching up with the game: all {BYTES} of the map had arrived
 STR_NETWORK_ERROR_SAVEGAMEERROR                                 :Could not load savegame
 STR_NETWORK_ERROR_SERVER_START                                  :Could not start the server
 STR_NETWORK_ERROR_SERVER_ERROR                                  :A protocol error was detected and the connection was closed
@@ -2650,7 +2655,7 @@ STR_NETWORK_ERROR_CHEATER                                       :Cheating is not
 STR_NETWORK_ERROR_TOO_MANY_COMMANDS                             :You were sending too many commands to the server
 STR_NETWORK_ERROR_TIMEOUT_PASSWORD                              :You took too long to enter the password
 STR_NETWORK_ERROR_TIMEOUT_COMPUTER                              :Your computer is too slow to keep up with the server
-STR_NETWORK_ERROR_TIMEOUT_MAP                                   :Your computer took too long to download the map
+STR_NETWORK_ERROR_TIMEOUT_MAP                                   :Your connection was too slow, or stopped, while downloading the map
 STR_NETWORK_ERROR_TIMEOUT_JOIN                                  :Your computer took too long to join the server
 STR_NETWORK_ERROR_INVALID_CLIENT_NAME                           :Your player name is not valid
 
@@ -2678,7 +2683,7 @@ STR_NETWORK_ERROR_CLIENT_SERVER_FULL                            :server full
 STR_NETWORK_ERROR_CLIENT_TOO_MANY_COMMANDS                      :was sending too many commands
 STR_NETWORK_ERROR_CLIENT_TIMEOUT_PASSWORD                       :received no password in time
 STR_NETWORK_ERROR_CLIENT_TIMEOUT_COMPUTER                       :general timeout
-STR_NETWORK_ERROR_CLIENT_TIMEOUT_MAP                            :downloading map took too long
+STR_NETWORK_ERROR_CLIENT_TIMEOUT_MAP                            :connection too slow while downloading the map
 STR_NETWORK_ERROR_CLIENT_TIMEOUT_JOIN                           :processing map took too long
 STR_NETWORK_ERROR_CLIENT_INVALID_CLIENT_NAME                    :invalid client name
 

@@ -35,6 +35,7 @@ private:
 	};
 
 	ServerStatus status = ServerStatus::Inactive; ///< Status of the connection with the server.
+	std::chrono::steady_clock::time_point last_map_progress{}; ///< When the map progress was last reported.
 
 protected:
 	friend void NetworkExecuteLocalCommandQueue();
@@ -71,8 +72,10 @@ protected:
 	static NetworkRecvStatus SendNewGRFsOk();
 	static NetworkRecvStatus SendGetMap();
 	static NetworkRecvStatus SendMapOk();
+	static NetworkRecvStatus SendMapProgress();
 	static NetworkRecvStatus SendIdentify();
 	void CheckConnection();
+	void ReportMapProgress();
 public:
 	ClientNetworkGameSocketHandler(SOCKET s, std::string_view connection_string);
 	~ClientNetworkGameSocketHandler() override;
@@ -98,6 +101,9 @@ public:
 	static void Send();
 	static bool Receive();
 	static bool GameLoop();
+	static bool CatchUp();
+
+	static EncodedString GetJoinStage();
 };
 
 /** Helper to make the code look somewhat nicer. */

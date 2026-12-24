@@ -5,11 +5,13 @@ add_test_files(
     flatset_type.cpp
     history_func.cpp
     landscape_partial_pixel_z.cpp
+    lzma_save_filter.cpp
     math_func.cpp
     mock_environment.h
     mock_fontcache.h
     mock_spritecache.cpp
     mock_spritecache.h
+    network_join.cpp
     overflowsafe_type.cpp
     string_builder.cpp
     string_consumer.cpp

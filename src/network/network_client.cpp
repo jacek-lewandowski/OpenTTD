@@ -28,6 +28,7 @@
 #include "network.h"
 #include "network_base.h"
 #include "network_client.h"
+#include "network_join.h"
 #include "network_func.h"
 #include "../core/backup_type.hpp"
 #include "../thread.h"
@@ -38,6 +39,12 @@
 #include "../safeguards.h"
 
 /* This file handles all the client-commands */
+
+/**
+ * How often the map progress is reported. The server sends more of the map only as reports arrive,
+ * so this is often; at this rate they stay well under the server's limit of received bytes.
+ */
+static constexpr std::chrono::milliseconds MAP_PROGRESS_INTERVAL{200};
 
 /** Read some packets, and when do use that data as initial load filter. */
 struct PacketReader : LoadFilter {
@@ -86,14 +93,45 @@ struct PacketReader : LoadFilter {
 
 
 /**
- * Create an emergency savegame when the network connection is lost.
+ * Create an emergency savegame when the network connection is lost, if we had joined the game.
  */
 void ClientNetworkEmergencySave()
 {
+	/* Before the first sync check the game is the menu's, or a copy of the server's that was never played. */
+	if (_network_first_time) return;
+
 	static FiosNumberedSaveName _netsave_ctr("netsave");
 	DoAutoOrNetsave(_netsave_ctr);
 }
 
+
+/**
+ * Say how far joining had come, for a message about a lost connection.
+ * @return The text, or an empty string for a client that had joined.
+ */
+/* static */ EncodedString ClientNetworkGameSocketHandler::GetJoinStage()
+{
+	if (my_client == nullptr) return {};
+	if (my_client->status < ServerStatus::Map) return GetEncodedString(STR_NETWORK_ERROR_LOST_BEFORE_MAP);
+
+	if (my_client->status == ServerStatus::Map) {
+		if (_network_join_status == NetworkJoinStatus::Processing) return GetEncodedString(STR_NETWORK_ERROR_LOST_LOADING, _network_join_bytes);
+		/* The size is not known before the server has compressed the whole map. */
+		if (_network_join_bytes_total == 0) return GetEncodedString(STR_NETWORK_ERROR_LOST_DOWNLOADING, _network_join_bytes);
+		return GetEncodedString(STR_NETWORK_ERROR_LOST_DOWNLOADING_OF, _network_join_bytes, _network_join_bytes_total);
+	}
+
+	if (_network_first_time) return GetEncodedString(STR_NETWORK_ERROR_LOST_CATCHING_UP, _network_join_bytes);
+	return {};
+}
+
+/** Tell the player that the connection is gone, and how far joining had come. */
+void ShowClientConnectionLostError()
+{
+	EncodedString stage = ClientNetworkGameSocketHandler::GetJoinStage();
+	if (!stage.empty()) Debug(Facility::Net, Severity::Error, "Connection lost: {}", stage.GetDecodedString());
+	ShowErrorMessage(GetEncodedString(STR_NETWORK_ERROR_LOSTCONNECTION), std::move(stage), WarningLevel::Critical);
+}
 
 /**
  * Create a new socket for the client side of the game connection.
@@ -209,9 +247,22 @@ void ClientNetworkGameSocketHandler::ClientError(NetworkRecvStatus res)
 	return _networking;
 }
 
+/**
+ * Report the map bytes received so far, when the last report is old enough. The server drops a
+ * client whose reports show no progress, so this runs while data arrives and while none does.
+ */
+void ClientNetworkGameSocketHandler::ReportMapProgress()
+{
+	if (this->status != ServerStatus::Map || this->savegame == nullptr) return;
+	if (std::chrono::steady_clock::now() - this->last_map_progress < MAP_PROGRESS_INTERVAL) return;
+
+	SendMapProgress();
+}
+
 /** Send the packets of this socket handler. */
 /* static */ void ClientNetworkGameSocketHandler::Send()
 {
+	my_client->ReportMapProgress();
 	my_client->SendPackets();
 	if (my_client != nullptr) my_client->CheckConnection();
 }
@@ -248,6 +299,7 @@ void ClientNetworkGameSocketHandler::ClientError(NetworkRecvStatus res)
 			 *   frame as it is.. so we can start playing! */
 			if (_network_first_time) {
 				_network_first_time = false;
+				Debug(Facility::Net, Severity::Trace3, "Client::GameLoop(): first sync check passed at frame {}", _frame_counter);
 				SendAck();
 			}
 
@@ -261,6 +313,27 @@ void ClientNetworkGameSocketHandler::ClientError(NetworkRecvStatus res)
 	return true;
 }
 
+/**
+ * Run the frames we are behind the server. Until we have joined, only do so for a while, so that the
+ * network is read and written in between, and tell the server how far we got: it drops a client that
+ * stops coming closer.
+ * @return Whether everything went okay, or not.
+ */
+/* static */ bool ClientNetworkGameSocketHandler::CatchUp()
+{
+	const auto start = std::chrono::steady_clock::now();
+	do {
+		if (!GameLoop()) return false;
+	} while (_frame_counter_server > _frame_counter && !CatchUpSliceOver(!_network_first_time, std::chrono::steady_clock::now() - start));
+
+	if (_network_first_time) {
+		Debug(Facility::Net, Severity::Trace3, "Client::CatchingUp: frame={}, server={}", _frame_counter, _frame_counter_server);
+		/* An acknowledgement of a frame near the server's would make the server take us as joined. */
+		if (!HasCaughtUp(_frame_counter, _frame_counter_server)) SendAck();
+	}
+
+	return true;
+}
 
 /** Our client's connection. */
 ClientNetworkGameSocketHandler * ClientNetworkGameSocketHandler::my_client = nullptr;
@@ -373,6 +446,22 @@ NetworkRecvStatus ClientNetworkGameSocketHandler::SendMapOk()
 	my_client->status = ServerStatus::Active;
 
 	auto p = std::make_unique<Packet>(my_client, PacketGameType::ClientMapOk);
+	my_client->SendPacket(std::move(p));
+	return NetworkRecvStatus::Okay;
+}
+
+/**
+ * Tell the server how much of the map has arrived.
+ * @return The new state the network.
+ */
+NetworkRecvStatus ClientNetworkGameSocketHandler::SendMapProgress()
+{
+	uint32_t received = static_cast<uint32_t>(my_client->savegame->buffer.size());
+	Debug(Facility::Net, Severity::Trace3, "Client::SendMapProgress(): received={}", received);
+	my_client->last_map_progress = std::chrono::steady_clock::now();
+
+	auto p = std::make_unique<Packet>(my_client, PacketGameType::ClientMapProgress);
+	p->Send_uint32(received);
 	my_client->SendPacket(std::move(p));
 	return NetworkRecvStatus::Okay;
 }
@@ -809,6 +898,7 @@ NetworkRecvStatus ClientNetworkGameSocketHandler::ReceiveServerMapBegin(Packet &
 
 	_network_join_bytes = 0;
 	_network_join_bytes_total = 0;
+	this->last_map_progress = std::chrono::steady_clock::now();
 
 	Debug(Facility::Net, Severity::Trace3, "Client::join_status = Downloading");
 	_network_join_status = NetworkJoinStatus::Downloading;
@@ -840,6 +930,7 @@ NetworkRecvStatus ClientNetworkGameSocketHandler::ReceiveServerMapData(Packet &p
 
 	_network_join_bytes = static_cast<uint32_t>(this->savegame->buffer.size());
 	SetWindowDirty(WindowClass::NetworkStatus, NetworkStatusWindowNumber::Join);
+	this->ReportMapProgress();
 
 	return NetworkRecvStatus::Okay;
 }
@@ -854,6 +945,13 @@ NetworkRecvStatus ClientNetworkGameSocketHandler::ReceiveServerMapDone(Packet &)
 	Debug(Facility::Net, Severity::Trace3, "Client::join_status = Processing");
 	_network_join_status = NetworkJoinStatus::Processing;
 	SetWindowDirty(WindowClass::NetworkStatus, NetworkStatusWindowNumber::Join);
+
+	/* Loading blocks this thread, so the full count has to leave before it. */
+	SendMapProgress();
+
+	/* A send that fails here has closed the connection and shown why. Loading would clear that message,
+	 * so stop; the packets already received are still read, as the reason for a kick may follow. */
+	if (this->SendPackets() == SendPacketsState::Closed) return NetworkRecvStatus::Okay;
 
 	this->savegame->Reset();
 

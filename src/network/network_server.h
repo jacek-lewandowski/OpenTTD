@@ -11,6 +11,7 @@
 #define NETWORK_SERVER_H
 
 #include "network_internal.h"
+#include "network_join.h"
 #include "core/tcp_listen.h"
 
 class ServerNetworkGameSocketHandler;
@@ -25,6 +26,7 @@ class ServerNetworkGameSocketHandler : public NetworkClientSocketPool::PoolItem<
 protected:
 	std::unique_ptr<class NetworkAuthenticationServerHandler> authentication_handler = nullptr; ///< The handler for the authentication.
 	std::string peer_public_key{}; ///< The public key of our client.
+	bool deliver_error = false; ///< The connection ends with an error or a notice that has to reach the client.
 
 	NetworkRecvStatus ReceiveClientJoin(Packet &p) override;
 	NetworkRecvStatus ReceiveClientIdentify(Packet &p) override;
@@ -32,6 +34,7 @@ protected:
 	NetworkRecvStatus ReceiveClientAuthenticationResponse(Packet &p) override;
 	NetworkRecvStatus ReceiveClientGetMap(Packet &p) override;
 	NetworkRecvStatus ReceiveClientMapOk(Packet &p) override;
+	NetworkRecvStatus ReceiveClientMapProgress(Packet &p) override;
 	NetworkRecvStatus ReceiveClientAck(Packet &p) override;
 	NetworkRecvStatus ReceiveClientCommand(Packet &p) override;
 	NetworkRecvStatus ReceiveClientChat(Packet &p) override;
@@ -56,9 +59,9 @@ public:
 		Identify, ///< The client is identifying itself.
 		NewGRFsCheck, ///< The client is checking NewGRFs.
 		Authorized, ///< The client is authorized.
-		MapWait, ///< The client is waiting as someone else is downloading the map.
+		MapWait, ///< The client is waiting for a running save to end, such as another client's map or an autosave.
 		Map, ///< The client is downloading the map.
-		DoneMap, ///< The client has downloaded the map.
+		DoneMap, ///< The whole map is queued for the client, which receives the rest and loads it.
 		PreActive, ///< The client is catching up the delayed frames.
 		Active, ///< The client is active within in the game.
 		End, ///< Must ALWAYS be on the end of this list!! (period).
@@ -72,6 +75,10 @@ public:
 	size_t receive_limit = 0; ///< Amount of bytes that we can receive at this moment
 
 	std::shared_ptr<struct PacketWriter> savegame = nullptr; ///< Writer used to write the savegame.
+	MapTransferProgress map_progress{}; ///< Map bytes queued for this client and confirmed by it.
+	DownloadWatch download_watch{}; ///< Judges the client while it downloads the map.
+	std::optional<uint32_t> loading_since{}; ///< Frame at which the client had the whole map.
+	CatchUpWatch catch_up{}; ///< Judges the client while it catches up with the game.
 	NetworkAddress client_address{}; ///< IP-address of the client (so they can be banned)
 
 	ServerNetworkGameSocketHandler(ClientPoolID index, SOCKET s);
@@ -127,6 +134,8 @@ public:
 };
 
 void NetworkServer_Tick(bool send_frame);
+void NetworkServerServiceClosingConnections();
+void NetworkServerFinishClosingConnections();
 void ChangeNetworkRestartTime(bool reset);
 
 #endif /* NETWORK_SERVER_H */

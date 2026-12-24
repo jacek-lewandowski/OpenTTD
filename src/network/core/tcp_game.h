@@ -79,6 +79,8 @@ enum class PacketGameType : uint8_t {
 	ServerMapSize, ///< Server tells the client what the (compressed) size of the map is.
 	ServerMapData, ///< Server sends bits of the map to the client.
 	ServerMapDone, ///< Server tells it has just sent the last bits of the map to the client.
+	/* READ OUTSIDE: part of the protocol between two computers; see PROJECT_MAP.md, "Coupling register". */
+	ClientMapProgress, ///< Client tells the server how much of the map it has received.
 	ClientMapOk, ///< Client tells the server that it received the whole map.
 
 	ServerClientJoined, ///< Tells clients that a new client has joined.
@@ -262,7 +264,7 @@ protected:
 	virtual NetworkRecvStatus ReceiveClientGetMap(Packet &p);
 
 	/**
-	 * Notification that another client is currently receiving the map:
+	 * Notification that a running save, such as the map of another client, has to end first:
 	 * uint8_t   Number of clients waiting in front of you.
 	 * @param p The packet that was just received.
 	 * @return The state the network should have.
@@ -299,6 +301,17 @@ protected:
 	 * @return The state the network should have.
 	 */
 	virtual NetworkRecvStatus ReceiveServerMapDone(Packet &p);
+
+	/**
+	 * Report how much of the map has arrived. Sent between PacketGameType::ServerMapBegin and
+	 * PacketGameType::ClientMapOk, at least once a second and once more before loading starts.
+	 * uint32_t  Bytes of PacketGameType::ServerMapData payload received in this transfer, whatever they
+	 *           encode; never more than the server has queued for sending, never less than the last report.
+	 *           It does not name the transfer: begin another one only after the final report has arrived.
+	 * @param p The packet that was just received.
+	 * @return The state the network should have.
+	 */
+	virtual NetworkRecvStatus ReceiveClientMapProgress(Packet &p);
 
 	/**
 	 * Tell the server that we are done receiving/loading the map.
@@ -338,7 +351,9 @@ protected:
 	virtual NetworkRecvStatus ReceiveServerSync(Packet &p);
 
 	/**
-	 * Tell the server we are done with this frame:
+	 * Tell the server we are done with this frame. A client that has not passed its first sync check
+	 * only sends this while it is more than a day behind (see #HasCaughtUp): it shows that the client
+	 * comes closer and never makes it active.
 	 * uint32_t  Current frame counter of the client.
 	 * uint8_t   The random token that the server sent in the PacketGameType::ServerFrame packet.
 	 * @param p The packet that was just received.

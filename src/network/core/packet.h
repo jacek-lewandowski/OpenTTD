@@ -101,6 +101,7 @@ public:
 	bool HasPacketSizeData() const;
 	bool ParsePacketSize();
 	size_t Size() const;
+	size_t PayloadSize() const;
 	[[nodiscard]] bool PrepareToRead();
 	PacketType GetPacketType() const;
 
