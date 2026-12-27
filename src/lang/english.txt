@@ -322,6 +322,7 @@ STR_OSK_KEYBOARD_LAYOUT_CAPS                                    :¬!"£$%^&*()_+
 STR_MEASURE_LENGTH                                              :{BLACK}Length: {NUM}
 STR_MEASURE_AREA                                                :{BLACK}Area: {NUM} x {NUM}
 STR_MEASURE_LENGTH_HEIGHTDIFF                                   :{BLACK}Length: {NUM}{}Height difference: {HEIGHT}
+STR_MEASURE_RAMP                                                :{BLACK}Cost: {CURRENCY_LONG}{}Length: {NUM}
 STR_MEASURE_AREA_HEIGHTDIFF                                     :{BLACK}Area: {NUM} x {NUM}{}Height difference: {HEIGHT}
 
 
@@ -414,6 +415,8 @@ STR_TOOLBAR_TOOLTIP_SHOW_SOUND_MUSIC_WINDOW                     :{BLACK}Open sou
 STR_TOOLBAR_TOOLTIP_SHOW_LAST_MESSAGE_NEWS                      :{BLACK}Open last message/news report, messages history or delete all messages
 STR_TOOLBAR_TOOLTIP_LAND_BLOCK_INFORMATION                      :{BLACK}Open land information, screenshot menu, OpenTTD credits, or developer tools
 STR_TOOLBAR_TOOLTIP_SWITCH_TOOLBAR                              :{BLACK}Switch toolbars
+STR_TOOLBAR_TOOLTIP_UNDERGROUND_VIEW                            :{BLACK}Switch between the surface and the underground view
+STR_TOOLBAR_TOOLTIP_BUILD_RAMP                                  :{BLACK}Build a ramp to the underground. Also press Shift to show cost estimate only
 
 # Extra tooltips for the scenario editor toolbar
 STR_SCENEDIT_TOOLBAR_SAVE_SCENARIO_LOAD_SCENARIO_TOOLTIP        :{BLACK}Save scenario, load scenario, abandon scenario editor, exit
@@ -460,6 +463,8 @@ STR_SETTINGS_MENU_STATION_NAMES_BUS                             :Bus stops
 STR_SETTINGS_MENU_STATION_NAMES_SHIP                            :Docks
 STR_SETTINGS_MENU_STATION_NAMES_PLANE                           :Airports
 STR_SETTINGS_MENU_STATION_NAMES_GHOST                           :Ghost
+STR_SETTINGS_MENU_STATION_NAMES_UNDERGROUND                     :Underground stations
+STR_SETTINGS_MENU_STATION_NAMES_SURFACE                         :Surface stations
 STR_SETTINGS_MENU_WAYPOINTS_DISPLAYED                           :Waypoint names displayed
 STR_SETTINGS_MENU_SIGNS_DISPLAYED                               :Signs displayed
 STR_SETTINGS_MENU_SHOW_COMPETITOR_SIGNS                         :Competitor signs and names displayed
@@ -2634,6 +2639,11 @@ STR_NETWORK_ERROR_NOCONNECTION                                  :Connection to t
 STR_NETWORK_ERROR_NEWGRF_MISMATCH                               :Could not connect due to NewGRF mismatch
 STR_NETWORK_ERROR_DESYNC                                        :Network-Game synchronisation failed
 STR_NETWORK_ERROR_LOSTCONNECTION                                :Network-Game connection lost
+STR_NETWORK_ERROR_LOST_BEFORE_MAP                               :The download of the map had not begun
+STR_NETWORK_ERROR_LOST_DOWNLOADING                              :While downloading the map: {BYTES} received
+STR_NETWORK_ERROR_LOST_DOWNLOADING_OF                           :While downloading the map: {BYTES} of {BYTES} received
+STR_NETWORK_ERROR_LOST_LOADING                                  :While loading the map: all {BYTES} had arrived
+STR_NETWORK_ERROR_LOST_CATCHING_UP                              :While catching up with the game: all {BYTES} of the map had arrived
 STR_NETWORK_ERROR_SAVEGAMEERROR                                 :Could not load savegame
 STR_NETWORK_ERROR_SERVER_START                                  :Could not start the server
 STR_NETWORK_ERROR_SERVER_ERROR                                  :A protocol error was detected and the connection was closed
@@ -2650,7 +2660,7 @@ STR_NETWORK_ERROR_CHEATER                                       :Cheating is not
 STR_NETWORK_ERROR_TOO_MANY_COMMANDS                             :You were sending too many commands to the server
 STR_NETWORK_ERROR_TIMEOUT_PASSWORD                              :You took too long to enter the password
 STR_NETWORK_ERROR_TIMEOUT_COMPUTER                              :Your computer is too slow to keep up with the server
-STR_NETWORK_ERROR_TIMEOUT_MAP                                   :Your computer took too long to download the map
+STR_NETWORK_ERROR_TIMEOUT_MAP                                   :Your connection was too slow, or stopped, while downloading the map
 STR_NETWORK_ERROR_TIMEOUT_JOIN                                  :Your computer took too long to join the server
 STR_NETWORK_ERROR_INVALID_CLIENT_NAME                           :Your player name is not valid
 
@@ -2678,7 +2688,7 @@ STR_NETWORK_ERROR_CLIENT_SERVER_FULL                            :server full
 STR_NETWORK_ERROR_CLIENT_TOO_MANY_COMMANDS                      :was sending too many commands
 STR_NETWORK_ERROR_CLIENT_TIMEOUT_PASSWORD                       :received no password in time
 STR_NETWORK_ERROR_CLIENT_TIMEOUT_COMPUTER                       :general timeout
-STR_NETWORK_ERROR_CLIENT_TIMEOUT_MAP                            :downloading map took too long
+STR_NETWORK_ERROR_CLIENT_TIMEOUT_MAP                            :connection too slow while downloading the map
 STR_NETWORK_ERROR_CLIENT_TIMEOUT_JOIN                           :processing map took too long
 STR_NETWORK_ERROR_CLIENT_INVALID_CLIENT_NAME                    :invalid client name
 
@@ -3313,6 +3323,13 @@ STR_LAI_WATER_DESCRIPTION_COAST_ROCKS                           :Coast or riverb
 
 STR_LAI_TUNNEL_DESCRIPTION_RAILROAD                             :Railway tunnel
 STR_LAI_TUNNEL_DESCRIPTION_ROAD                                 :Road tunnel
+STR_LAI_RAMP_DESCRIPTION_RAILROAD                               :Railway ramp
+STR_LAI_RAMP_DESCRIPTION_ROAD                                   :Road ramp
+STR_LAI_UNDERGROUND_RAILROAD                                    :Underground railway track
+STR_LAI_UNDERGROUND_ROAD                                        :Underground road
+STR_LAI_UNDERGROUND_TRAMWAY                                     :Underground tramway
+STR_LAI_UNDERGROUND_NOTHING                                     :Nothing underground here
+STR_LAI_UNDERGROUND_STATION                                     :Underground railway station
 
 STR_LAI_BRIDGE_DESCRIPTION_RAIL_SUSPENSION_STEEL                :Steel suspension rail bridge
 STR_LAI_BRIDGE_DESCRIPTION_RAIL_GIRDER_STEEL                    :Steel girder rail bridge
@@ -5353,6 +5370,7 @@ STR_ERROR_CAN_T_CONVERT_RAIL                                    :Can't convert r
 
 # Road construction errors
 STR_ERROR_MUST_REMOVE_ROAD_FIRST                                :must remove road first
+STR_ERROR_UNDERGROUND_SURFACE_TOOL                              :{WHITE}This tool works on the surface only
 STR_ERROR_ONEWAY_ROADS_CAN_T_HAVE_JUNCTION                      :one way roads can't have junctions
 STR_ERROR_CAN_T_BUILD_ROAD_HERE                                 :Can't build road here...
 STR_ERROR_CAN_T_BUILD_TRAMWAY_HERE                              :Can't build tramway here...
@@ -5407,9 +5425,16 @@ STR_ERROR_BRIDGE_TOO_LOW_FOR_OBJECT                             :bridge is {HEIG
 
 # Tunnel related errors
 STR_ERROR_CAN_T_BUILD_TUNNEL_HERE                               :Can't build tunnel here...
+STR_ERROR_CAN_T_BUILD_RAMP_HERE                                 :Can't build a ramp here...
 STR_ERROR_SITE_UNSUITABLE_FOR_TUNNEL                            :site unsuitable for tunnel entrance
 STR_ERROR_MUST_DEMOLISH_TUNNEL_FIRST                            :must demolish tunnel first
 STR_ERROR_ANOTHER_TUNNEL_IN_THE_WAY                             :another tunnel in the way
+STR_ERROR_SITE_UNSUITABLE_FOR_RAMP                              :site unsuitable for a ramp
+STR_ERROR_MUST_REMOVE_RAMP_FIRST                                :must remove ramp first
+STR_ERROR_ANOTHER_RAMP_IN_THE_WAY                               :another ramp in the way
+STR_ERROR_UNDERGROUND_IN_THE_WAY                                :underground track or road in the way
+STR_ERROR_NOTHING_UNDERGROUND_HERE                              :nothing underground here
+STR_ERROR_RAMP_THROUGH_MAP_BORDER                               :ramp would end outside the map
 STR_ERROR_TUNNEL_THROUGH_MAP_BORDER                             :tunnel would end out of the map
 STR_ERROR_UNABLE_TO_EXCAVATE_LAND                               :unable to excavate land for other end of tunnel
 STR_ERROR_TUNNEL_TOO_LONG                                       :tunnel too long
@@ -6023,6 +6048,8 @@ STR_VIEWPORT_TOWN_POP                                           :{TOWN} ({COMMA}
 STR_VIEWPORT_TOWN_CITY                                          :{TOWN} {CITY_ICON}
 STR_VIEWPORT_TOWN_CITY_POP                                      :{TOWN} ({COMMA}) {CITY_ICON}
 STR_VIEWPORT_STATION                                            :{STATION} {STATION_FEATURES}
+STR_VIEWPORT_STATION_UNDERGROUND                                :{SIGN_UNDERGROUND} {STATION} {STATION_FEATURES}
+STR_VIEWPORT_STATION_SURFACE                                    :{SIGN_SURFACE} {STATION} {STATION_FEATURES}
 
 # Simple strings to get specific types of data
 STR_COMPANY_NAME                                                :{COMPANY}
@@ -6035,6 +6062,8 @@ STR_INDUSTRY_NAME                                               :{INDUSTRY}
 STR_PRESIDENT_NAME                                              :{PRESIDENT_NAME}
 STR_SIGN_NAME                                                   :{SIGN}
 STR_STATION_NAME                                                :{STATION}
+STR_STATION_NAME_UNDERGROUND                                    :{SIGN_UNDERGROUND} {STATION}
+STR_STATION_NAME_SURFACE                                        :{SIGN_SURFACE} {STATION}
 STR_TOWN_NAME                                                   :{TOWN}
 STR_VEHICLE_NAME                                                :{VEHICLE}
 STR_WAYPOINT_NAME                                               :{WAYPOINT}

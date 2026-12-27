@@ -478,7 +478,7 @@ public:
 				if (IsCtrlPressed()) {
 					ShowExtraViewportWindow(this->town->xy);
 				} else {
-					ScrollMainWindowToTile(this->town->xy);
+					ScrollMainWindowToThing(this->town->xy);
 				}
 				break;
 
@@ -997,7 +997,7 @@ public:
 				if (IsCtrlPressed()) {
 					ShowExtraViewportWindow(t->xy);
 				} else {
-					ScrollMainWindowToTile(t->xy);
+					ScrollMainWindowToThing(t->xy);
 				}
 				break;
 			}
@@ -1103,7 +1103,7 @@ void CcFoundTown(Commands, const CommandCost &result, TileIndex tile)
 
 void CcFoundRandomTown(Commands, const CommandCost &result, Money, TownID town_id)
 {
-	if (result.Succeeded()) ScrollMainWindowToTile(Town::Get(town_id)->xy);
+	if (result.Succeeded()) ScrollMainWindowToThing(Town::Get(town_id)->xy);
 }
 
 static constexpr std::initializer_list<NWidgetPart> _nested_found_town_widgets = {

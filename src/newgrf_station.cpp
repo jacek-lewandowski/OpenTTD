@@ -22,6 +22,8 @@
 #include "newgrf_town.h"
 #include "company_func.h"
 #include "tunnelbridge_map.h"
+#include "underground/rail_location.h"
+#include "underground/ramp_mouth_map.h"
 #include "newgrf_animation_base.h"
 #include "timer/timer_game_calendar.h"
 #include "tile_cmd.h"
@@ -216,14 +218,16 @@ static uint32_t GetRailContinuationInfo(TileIndex tile)
 
 	for (i = 0; i < lengthof(x_dir); i++, dir++, diagdir++) {
 		TileIndex neighbour_tile = tile + TileOffsByDir(*dir);
-		TrackBits trackbits = TrackdirBitsToTrackBits(GetTileTrackStatus(neighbour_tile, TransportType::Rail, RoadTramType::Invalid).trackdirs);
+		/* A mouth has no track on the surface; what leads on from it is the ramp below. */
+		const MapLocation neighbour{IsRampMouthTile(neighbour_tile) ? MapLevel::Underground : MapLevel::Surface, neighbour_tile};
+		TrackBits trackbits = TrackdirBitsToTrackBits(GetRailTrackStatus(neighbour).trackdirs);
 		if (trackbits.Any()) {
 			/* If there is any track on the tile, set the bit in the second byte */
 			SetBit(res, i + 8);
 
 			/* With tunnels and bridges the tile has tracks, but they are not necessarily connected
 			 * with the next tile because the ramp is not going in the right direction. */
-			if (IsTileType(neighbour_tile, TileType::TunnelBridge) && GetTunnelBridgeDirection(neighbour_tile) != *diagdir) {
+			if ((IsTileType(neighbour_tile, TileType::TunnelBridge) || IsRampMouthTile(neighbour_tile)) && GetPortalDirection(neighbour_tile) != *diagdir) {
 				continue;
 			}
 

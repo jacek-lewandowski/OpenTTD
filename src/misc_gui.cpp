@@ -36,6 +36,9 @@
 #include "timer/timer.h"
 #include "timer/timer_window.h"
 #include "pathfinder/water_regions.h"
+#include "underground/underground_cmd.h"
+#include "underground/underground_map.h"
+#include "underground/underground_ramp.h"
 
 #include "widgets/misc_widget.h"
 
@@ -68,6 +71,7 @@ class LandInfoWindow : public Window {
 
 public:
 	TileIndex tile = INVALID_TILE;
+	MapLevel level = MapLevel::Surface; ///< Which of the two things at the tile is described.
 
 	void DrawWidget(const Rect &r, WidgetID widget) const override
 	{
@@ -103,7 +107,7 @@ public:
 		}
 	}
 
-	LandInfoWindow(Tile tile) : Window(_land_info_desc), tile(tile)
+	LandInfoWindow(Tile tile, MapLevel level) : Window(_land_info_desc), tile(tile), level(level)
 	{
 		this->InitNested();
 
@@ -134,10 +138,15 @@ public:
 		TileDesc td{};
 		td.owner_type[0] = STR_LAND_AREA_INFORMATION_OWNER; // At least one owner is displayed, though it might be "N/A".
 
+		const bool surface = this->level == MapLevel::Surface;
 		CargoArray acceptance{};
 		CargoTypes always_accepted{};
-		AddAcceptedCargo(this->tile, acceptance, always_accepted);
-		GetTileDesc(this->tile, td);
+		if (surface) {
+			AddAcceptedCargo(this->tile, acceptance, always_accepted);
+			GetTileDesc(this->tile, td);
+		} else {
+			GetUndergroundTileDesc(this->tile, td);
+		}
 
 		this->landinfo_data.clear();
 
@@ -160,7 +169,8 @@ public:
 		Company *c = Company::GetIfValid(_local_company);
 		if (c != nullptr) {
 			assert(_current_company == _local_company);
-			CommandCost costclear = Command<Commands::LandscapeClear>::Do(DoCommandFlag::QueryCost, this->tile);
+			CommandCost costclear = surface ? Command<Commands::LandscapeClear>::Do(DoCommandFlag::QueryCost, this->tile) :
+					Command<Commands::ClearUndergroundArea>::Do(DoCommandFlag::QueryCost, this->tile, this->tile, false);
 			if (costclear.Succeeded()) {
 				Money cost = costclear.GetCost();
 				StringID str;
@@ -272,7 +282,8 @@ public:
 
 	bool IsNewGRFInspectable() const override
 	{
-		return ::IsNewGRFInspectable(GetGrfSpecFeature(this->tile), this->tile.base());
+		/* The inspector knows the surface only. */
+		return this->level == MapLevel::Surface && ::IsNewGRFInspectable(GetGrfSpecFeature(this->tile), this->tile.base());
 	}
 
 	void ShowNewGRFInspectWindow() const override
@@ -311,10 +322,10 @@ public:
  * Show land information window.
  * @param tile The tile to show information about.
  */
-void ShowLandInfo(TileIndex tile)
+void ShowLandInfo(TileIndex tile, MapLevel level)
 {
 	CloseWindowById(WindowClass::LandInfo, 0);
-	new LandInfoWindow(tile);
+	new LandInfoWindow(tile, level);
 }
 
 static constexpr std::initializer_list<NWidgetPart> _nested_about_widgets = {
@@ -510,14 +521,13 @@ void ShowCostOrIncomeAnimation(int x, int y, int z, Money cost)
 	if (cost == 0) {
 		return;
 	}
-	Point pt = RemapCoords(x, y, z);
 	StringID msg = STR_INCOME_FLOAT_COST;
 
 	if (cost < 0) {
 		cost = -cost;
 		msg = STR_INCOME_FLOAT_INCOME;
 	}
-	AddTextEffect(GetEncodedString(msg, cost), pt.x, pt.y, Ticks::DAY_TICKS, TextEffectMode::Rising);
+	AddTextEffect(GetEncodedString(msg, cost), x, y, z, Ticks::DAY_TICKS, TextEffectMode::Rising);
 }
 
 /**
@@ -530,17 +540,15 @@ void ShowCostOrIncomeAnimation(int x, int y, int z, Money cost)
  */
 void ShowFeederIncomeAnimation(int x, int y, int z, Money transfer, Money income)
 {
-	Point pt = RemapCoords(x, y, z);
-
 	if (income == 0) {
-		AddTextEffect(GetEncodedString(STR_FEEDER, transfer), pt.x, pt.y, Ticks::DAY_TICKS, TextEffectMode::Rising);
+		AddTextEffect(GetEncodedString(STR_FEEDER, transfer), x, y, z, Ticks::DAY_TICKS, TextEffectMode::Rising);
 	} else {
 		StringID msg = STR_FEEDER_COST;
 		if (income < 0) {
 			income = -income;
 			msg = STR_FEEDER_INCOME;
 		}
-		AddTextEffect(GetEncodedString(msg, transfer, income), pt.x, pt.y, Ticks::DAY_TICKS, TextEffectMode::Rising);
+		AddTextEffect(GetEncodedString(msg, transfer, income), x, y, z, Ticks::DAY_TICKS, TextEffectMode::Rising);
 	}
 }
 
@@ -555,11 +563,9 @@ void ShowFeederIncomeAnimation(int x, int y, int z, Money transfer, Money income
  */
 TextEffectID ShowFillingPercent(int x, int y, int z, uint8_t percent, StringID string)
 {
-	Point pt = RemapCoords(x, y, z);
-
 	assert(string != STR_NULL);
 
-	return AddTextEffect(GetEncodedString(string, percent), pt.x, pt.y, 0, TextEffectMode::Static);
+	return AddTextEffect(GetEncodedString(string, percent), x, y, z, 0, TextEffectMode::Static);
 }
 
 /**

@@ -143,8 +143,10 @@ struct GoalListWindow : public Window {
 
 		if (IsCtrlPressed()) {
 			ShowExtraViewportWindow(xy);
-		} else {
+		} else if (s->type == GoalType::Tile) {
 			ScrollMainWindowToTile(xy);
+		} else {
+			ScrollMainWindowToThing(xy);
 		}
 	}
 

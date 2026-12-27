@@ -15,7 +15,7 @@
 #include "station_type.h"
 #include "industry_type.h"
 
-void AddNewsItem(EncodedString &&headline, NewsType type, NewsStyle style, NewsFlags flags, NewsReference ref1 = {}, NewsReference ref2 = {}, std::unique_ptr<NewsAllocatedData> &&data = nullptr, AdviceType advice_type = AdviceType::Invalid);
+void AddNewsItem(EncodedString &&headline, NewsType type, NewsStyle style, NewsFlags flags, NewsReference ref1 = {}, NewsReference ref2 = {}, std::unique_ptr<NewsAllocatedData> &&data = nullptr, AdviceType advice_type = AdviceType::Invalid, MapLevel level = MapLevel::Surface);
 
 inline void AddCompanyNewsItem(EncodedString &&headline, std::unique_ptr<CompanyNewsInformation> cni)
 {
@@ -48,6 +48,17 @@ inline void AddVehicleAdviceNewsItem(AdviceType advice_type, EncodedString &&hea
 inline void AddTileNewsItem(EncodedString &&headline, NewsType type, TileIndex tile, StationID station = StationID::Invalid())
 {
 	AddNewsItem(std::move(headline), type, NewsStyle::Thin, {NewsFlag::NoTransparency, NewsFlag::Shaded}, tile, station == StationID::Invalid() ? NewsReference{} : station);
+}
+
+/**
+ * Add a news item about a place of either level.
+ * @param headline The headline of the news.
+ * @param type news category
+ * @param location The place, which a click on the news shows on its level.
+ */
+inline void AddTileNewsItem(EncodedString &&headline, NewsType type, MapLocation location)
+{
+	AddNewsItem(std::move(headline), type, NewsStyle::Thin, {NewsFlag::NoTransparency, NewsFlag::Shaded}, location.tile, {}, nullptr, AdviceType::Invalid, location.level);
 }
 
 inline void AddIndustryNewsItem(EncodedString &&headline, NewsType type, IndustryID industry)

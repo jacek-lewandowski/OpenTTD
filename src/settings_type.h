@@ -411,10 +411,10 @@ struct NetworkSettings {
 	uint16_t bytes_per_frame; ///< how many bytes may, over a long period, be received per frame?
 	uint16_t bytes_per_frame_burst; ///< how many bytes may, over a short period, be received?
 	uint16_t max_init_time; ///< maximum amount of time, in game ticks, a client may take to initiate joining
-	uint16_t max_join_time; ///< maximum amount of time, in game ticks, a client may take to sync up during joining
-	uint16_t max_download_time; ///< maximum amount of time, in game ticks, a client may take to download the map
+	uint16_t join_min_rate; ///< slowest map download of a joining client, in KiB/s; at 0 only one that stands still is dropped
 	uint16_t max_password_time; ///< maximum amount of time, in game ticks, a client may take to enter the password
 	uint16_t max_lag_time; ///< maximum amount of time, in game ticks, a client may be lagging behind the server
+	std::string join_savegame_format; ///< how to compress the map for a joining client, as savegame_format
 	bool pause_on_join; ///< pause the game when people join
 	uint16_t server_port; ///< port the server listens on
 	uint16_t server_admin_port; ///< port the server listens on for the admin network

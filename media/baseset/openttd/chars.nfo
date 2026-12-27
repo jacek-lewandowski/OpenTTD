@@ -850,3 +850,17 @@
    -1 * 6   12 01 00 02 9B E2
    -1 sprites/chars.png 8bpp  20  430  10 10   0   0 normal
    -1 sprites/chars.png 8bpp  40  430  10 10   0   0 normal
+// BEGIN underground: written by fork/tools/underground_tables.py
+   -1 * 6	 12 01 00 01 01 E2
+   -1 sprites/underground.png 8bpp  130  188  13   9   0   1 normal
+    | sprites/underground.png 8bpp  145  188  26  18   0   2 zi2
+   -1 * 6	 12 01 01 01 01 E2
+   -1 sprites/underground.png 8bpp  173  188   7   5   0   0 normal
+    | sprites/underground.png 8bpp  182  188  14  10   0   0 zi2
+   -1 * 6	 12 01 00 01 02 E2
+   -1 sprites/underground.png 8bpp  198  188  13   9   0   1 normal
+    | sprites/underground.png 8bpp  213  188  26  18   0   2 zi2
+   -1 * 6	 12 01 01 01 02 E2
+   -1 sprites/underground.png 8bpp  241  188   7   5   0   0 normal
+    | sprites/underground.png 8bpp  250  188  14  10   0   0 zi2
+// END underground

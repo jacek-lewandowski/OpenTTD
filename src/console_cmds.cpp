@@ -46,6 +46,8 @@
 #include "3rdparty/fmt/chrono.h"
 #include "company_cmd.h"
 #include "misc_cmd.h"
+#include "underground/draw_test.h"
+#include "underground/underground_console.h"
 
 #if defined(WITH_ZLIB)
 #include "network/network_content.h"
@@ -3010,6 +3012,7 @@ void IConsoleStdLibRegister()
 	IConsole::CmdRegister("script",                  ConScript);
 	IConsole::CmdRegister("zoomto",                  ConZoomToLevel);
 	IConsole::CmdRegister("scrollto",                ConScrollToTile);
+	IConsole::CmdRegister("underground",             ConUnderground);
 	IConsole::CmdRegister("alias",                   ConAlias);
 	IConsole::CmdRegister("load",                    ConLoad);
 	IConsole::CmdRegister("load_save",               ConLoad);
@@ -3105,7 +3108,6 @@ void IConsoleStdLibRegister()
 	IConsole::AliasRegister("server_port",           "setting server_port %+");
 	IConsole::AliasRegister("max_clients",           "setting max_clients %+");
 	IConsole::AliasRegister("max_companies",         "setting max_companies %+");
-	IConsole::AliasRegister("max_join_time",         "setting max_join_time %+");
 	IConsole::AliasRegister("pause_on_join",         "setting pause_on_join %+");
 	IConsole::AliasRegister("autoclean_companies",   "setting autoclean_companies %+");
 	IConsole::AliasRegister("autoclean_protected",   "setting autoclean_protected %+");
@@ -3124,5 +3126,6 @@ void IConsoleStdLibRegister()
 	IConsole::CmdRegister("reload_newgrfs",          ConNewGRFReload,     ConHookNewGRFDeveloperTool);
 	IConsole::CmdRegister("newgrf_profile",          ConNewGRFProfile,    ConHookNewGRFDeveloperTool);
 
+	IConsole::CmdRegister("drawtest",                ConDrawTest,         ConHookNewGRFDeveloperTool);
 	IConsole::CmdRegister("dump_info",               ConDumpInfo);
 }

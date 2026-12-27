@@ -18,6 +18,8 @@
 #include "engine_base.h"
 #include "rail_map.h"
 #include "ground_vehicle.hpp"
+#include "tile_cmd.h"
+#include "underground/rail_location.h"
 
 struct Train;
 
@@ -64,7 +66,8 @@ void CheckTrainsLengths();
 void FreeTrainTrackReservation(const Train *v);
 bool TryPathReserve(Train *v, bool mark_as_stuck = false, bool first_tile_okay = false);
 
-int GetTrainStopLocation(StationID station_id, TileIndex tile, const Train *moving_front, int *station_ahead, int *station_length);
+int GetTrainStopLocation(StationID station_id, MapLocation at, const Train *moving_front, int *station_ahead, int *station_length);
+VehicleEnterTileStates TrainApproachStopAt(Train *v, MapLocation at, int x, int y);
 
 void GetTrainSpriteSize(EngineID engine, uint &width, uint &height, int &xoffs, int &yoffs, EngineImageType image_type);
 
@@ -187,13 +190,19 @@ struct Train final : public GroundVehicle<Train, VehicleType::Train> {
 		return (this->gcache.cached_veh_length + rounding) / 2 + (this->GetMovingNext() != nullptr ? this->GetMovingNext()->gcache.cached_veh_length + 1 - rounding : 0) / 2;
 	}
 
+	/** The rail type of the track a part stands on; underground it is not what the tile has above. */
+	inline RailType GetTrackRailType() const
+	{
+		return this->level == MapLevel::Surface ? GetRailType(this->tile) : GetRailTypeAt(this->GetLocation());
+	}
+
 	/**
 	 * Allows to know the acceleration type of a vehicle.
 	 * @return Acceleration type of the vehicle.
 	 */
 	inline VehicleAccelerationModel GetAccelerationType() const
 	{
-		return GetRailTypeInfo(GetRailType(this->tile))->acceleration_type;
+		return GetRailTypeInfo(this->GetTrackRailType())->acceleration_type;
 	}
 
 protected: // These functions should not be called outside acceleration code.
@@ -205,7 +214,7 @@ protected: // These functions should not be called outside acceleration code.
 	inline uint16_t GetPower() const
 	{
 		/* Power is not added for articulated parts */
-		if (!this->IsArticulatedPart() && HasPowerOnRail(this->railtypes, GetRailType(this->tile))) {
+		if (!this->IsArticulatedPart() && HasPowerOnRail(this->railtypes, this->GetTrackRailType())) {
 			uint16_t power = GetVehicleProperty(this, PROP_TRAIN_POWER, RailVehInfo(this->engine_type)->power);
 			/* Halve power for multiheaded parts */
 			if (this->IsMultiheaded()) power /= 2;
@@ -222,7 +231,7 @@ protected: // These functions should not be called outside acceleration code.
 	inline uint16_t GetPoweredPartPower() const
 	{
 		/* For powered wagons the engine defines the type of engine (i.e. railtype) */
-		if (this->flags.Test(VehicleRailFlag::PoweredWagon) && HasPowerOnRail(this->railtypes, GetRailType(this->tile))) {
+		if (this->flags.Test(VehicleRailFlag::PoweredWagon) && HasPowerOnRail(this->railtypes, this->GetTrackRailType())) {
 			return RailVehInfo(this->gcache.first_engine)->pow_wag_power;
 		}
 
@@ -329,7 +338,7 @@ protected: // These functions should not be called outside acceleration code.
 	 */
 	inline uint16_t GetMaxTrackSpeed() const
 	{
-		return GetRailTypeInfo(GetRailType(this->tile))->max_speed;
+		return GetRailTypeInfo(this->GetTrackRailType())->max_speed;
 	}
 
 	/**

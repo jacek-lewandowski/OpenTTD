@@ -32,12 +32,13 @@ EncodedString GetSaveLoadErrorType();
 EncodedString GetSaveLoadErrorMessage();
 SaveLoadResult SaveOrLoad(std::string_view filename, SaveLoadOperation fop, DetailedFileType dft, Subdirectory sb, bool threaded = true);
 void WaitTillSaved();
+bool IsSaveInProgress();
 void ProcessAsyncSaveFinish();
 void DoExitSave();
 
 void DoAutoOrNetsave(FiosNumberedSaveName &counter);
 
-SaveLoadResult SaveWithFilter(std::shared_ptr<struct SaveFilter> writer, bool threaded);
+SaveLoadResult SaveWithFilter(std::shared_ptr<struct SaveFilter> writer, std::string_view savegame_format, bool threaded);
 SaveLoadResult LoadWithFilter(std::shared_ptr<struct LoadFilter> reader);
 
 bool SaveloadCrashWithMissingNewGRFs();

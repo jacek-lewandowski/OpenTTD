@@ -387,7 +387,7 @@ static bool CheckShipStayInDepot(Ship *v)
 
 	/* Don't leave depot if another vehicle is already entering/leaving */
 	/* This helps avoid CPU load if many ships are set to start at the same time */
-	if (HasVehicleOnTile(v->tile, [](const Vehicle *u) {
+	if (HasVehicleOnTile(v->GetLocation(), [](const Vehicle *u) {
 			return u->type == VehicleType::Ship && u->cur_speed != 0;
 		})) return true;
 

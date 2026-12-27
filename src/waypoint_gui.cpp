@@ -133,7 +133,7 @@ public:
 				if (IsCtrlPressed()) {
 					ShowExtraViewportWindow(this->GetCenterTile());
 				} else {
-					ScrollMainWindowToTile(this->GetCenterTile());
+					ScrollMainWindowToThing(this->GetCenterTile());
 				}
 				break;
 

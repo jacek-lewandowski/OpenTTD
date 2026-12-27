@@ -75,6 +75,8 @@
 
 #include "dropdown_common_type.h"
 
+#include "underground/underground_view.h"
+
 #include "safeguards.h"
 
 
@@ -257,6 +259,8 @@ enum class OptionMenuEntries : uint8_t {
 	ShowDockNames, ///< Toggle visibility of dock names.
 	ShowAirportNames, ///< Toggle visibility of airport names.
 	ShowGhostStationNames, ///< Toggle visibility of ghost station names.
+	ShowUndergroundStationNames, ///< Toggle visibility of the names of stations with a part underground.
+	ShowSurfaceStationNames, ///< Toggle visibility of the names of stations with a part on the surface.
 	ShowWaypointNames, ///< Toggle visibility of waypoint names.
 	ShowSigns, ///< Toggle visibility of signs.
 	ShowCompetitorSigns, ///< Toggle visibility of competitor signs and names.
@@ -297,6 +301,8 @@ static CallBackFunction ToolbarOptionsClick(Window *w)
 	list.push_back(MakeDropDownListCheckedItem(_facility_display_opt.Test(StationFacility::Dock), STR_SETTINGS_MENU_STATION_NAMES_SHIP, OptionMenuEntries::ShowDockNames, false, false, 1));
 	list.push_back(MakeDropDownListCheckedItem(_facility_display_opt.Test(StationFacility::Airport), STR_SETTINGS_MENU_STATION_NAMES_PLANE, OptionMenuEntries::ShowAirportNames, false, false, 1));
 	list.push_back(MakeDropDownListCheckedItem(_facility_display_opt.Test(STATION_FACILITY_GHOST), STR_SETTINGS_MENU_STATION_NAMES_GHOST, OptionMenuEntries::ShowGhostStationNames, false, false, 1));
+	list.push_back(MakeDropDownListCheckedItem(_underground_station_names, STR_SETTINGS_MENU_STATION_NAMES_UNDERGROUND, OptionMenuEntries::ShowUndergroundStationNames, false, false, 1));
+	list.push_back(MakeDropDownListCheckedItem(_surface_station_names, STR_SETTINGS_MENU_STATION_NAMES_SURFACE, OptionMenuEntries::ShowSurfaceStationNames, false, false, 1));
 	list.push_back(MakeDropDownListCheckedItem(_display_opt.Test(DisplayOption::ShowWaypointNames), STR_SETTINGS_MENU_WAYPOINTS_DISPLAYED, OptionMenuEntries::ShowWaypointNames));
 	list.push_back(MakeDropDownListCheckedItem(_display_opt.Test(DisplayOption::ShowSigns), STR_SETTINGS_MENU_SIGNS_DISPLAYED, OptionMenuEntries::ShowSigns));
 	list.push_back(MakeDropDownListCheckedItem(_display_opt.Test(DisplayOption::ShowCompetitorSigns), STR_SETTINGS_MENU_SHOW_COMPETITOR_SIGNS, OptionMenuEntries::ShowCompetitorSigns));
@@ -333,6 +339,8 @@ static CallBackFunction MenuClickSettings(int index)
 		case OptionMenuEntries::ShowDockNames: _facility_display_opt.Flip(StationFacility::Dock); break;
 		case OptionMenuEntries::ShowAirportNames: _facility_display_opt.Flip(StationFacility::Airport); break;
 		case OptionMenuEntries::ShowGhostStationNames: _facility_display_opt.Flip(STATION_FACILITY_GHOST); break;
+		case OptionMenuEntries::ShowUndergroundStationNames: _underground_station_names = !_underground_station_names; break;
+		case OptionMenuEntries::ShowSurfaceStationNames: _surface_station_names = !_surface_station_names; break;
 		case OptionMenuEntries::ShowWaypointNames: _display_opt.Flip(DisplayOption::ShowWaypointNames); break;
 		case OptionMenuEntries::ShowSigns: _display_opt.Flip(DisplayOption::ShowSigns); break;
 		case OptionMenuEntries::ShowCompetitorSigns:
@@ -1812,6 +1820,7 @@ class NWidgetMainToolbarContainer : public NWidgetToolbarContainer {
 			WID_TN_AIRCRAFT,
 			WID_TN_ZOOM_IN,
 			WID_TN_ZOOM_OUT,
+			WID_TN_UNDERGROUND,
 			WID_TN_RAILS,
 			WID_TN_ROADS,
 			WID_TN_TRAMS,
@@ -1837,7 +1846,17 @@ class NWidgetMainToolbarContainer : public NWidgetToolbarContainer {
 
 		button_count = arrangeable_count = full_buttons;
 		spacer_count = this->spacers;
-		return arrangements[full_buttons - SMALLEST_ARRANGEMENT] + ((_toolbar_mode == ToolbarMode::Lower) ? full_buttons : 0);
+		const WidgetID *row = arrangements[full_buttons - SMALLEST_ARRANGEMENT] + ((_toolbar_mode == ToolbarMode::Lower) ? full_buttons : 0);
+
+		/* The button of the view goes along with the zoom buttons, in the rows that have them. */
+		static std::vector<WidgetID> with_view;
+		with_view.assign(row, row + full_buttons);
+		auto zoom = std::ranges::find(with_view, WID_TN_ZOOM_OUT);
+		if (zoom != with_view.end()) {
+			with_view.insert(std::next(zoom), WID_TN_UNDERGROUND);
+			button_count = arrangeable_count = full_buttons + 1;
+		}
+		return with_view.data();
 	}
 };
 
@@ -1968,6 +1987,18 @@ class NWidgetScenarioToolbarContainer : public NWidgetToolbarContainer {
  */
 using ToolbarButtonProc = CallBackFunction(Window *w);
 
+/**
+ * Switch the main view between the surface and the underground.
+ * @return Nothing is left to do.
+ */
+static CallBackFunction ToolbarUndergroundClick(Window *)
+{
+	Window *w = GetMainWindow();
+	SetViewportLevel(w, w->viewport->level == MapLevel::Surface ? MapLevel::Underground : MapLevel::Surface);
+	if (_settings_client.sound.click_beep) SndPlayFx(SND_15_BEEP);
+	return CallBackFunction::None;
+}
+
 static ToolbarButtonProc * const _toolbar_button_procs[] = {
 	ToolbarPauseClick,
 	ToolbarFastForwardClick,
@@ -2000,6 +2031,7 @@ static ToolbarButtonProc * const _toolbar_button_procs[] = {
 	ToolbarNewspaperClick,
 	ToolbarHelpClick,
 	ToolbarSwitchClick,
+	ToolbarUndergroundClick,
 };
 
 /** Main toolbar. */
@@ -2091,6 +2123,7 @@ struct MainToolbarWindow : Window {
 			case MTHK_CLIENT_LIST: if (_networking) ShowClientList(); break;
 			case MTHK_SIGN_LIST: ShowSignList(); break;
 			case MTHK_LANDINFO: cbf = PlaceLandBlockInfo(); break;
+			case MTHK_UNDERGROUND: ToolbarUndergroundClick(this); break;
 			default: return EventState::NotHandled;
 		}
 		if (cbf != CallBackFunction::None) _last_started_action = cbf;
@@ -2105,11 +2138,18 @@ struct MainToolbarWindow : Window {
 				break;
 
 			case CallBackFunction::PlaceLandInfo:
-				ShowLandInfo(tile);
+				ShowLandInfo(tile, GetPlacementLevel());
 				break;
 
 			default: NOT_REACHED();
 		}
+	}
+
+	/** Land information describes either level; a sign stands on the surface. */
+	MapLevels GetPlacementLevels() const override
+	{
+		if (_last_started_action == CallBackFunction::PlaceLandInfo) return {MapLevel::Surface, MapLevel::Underground};
+		return MapLevel::Surface;
 	}
 
 	void OnPlaceObjectAbort() override
@@ -2127,6 +2167,13 @@ struct MainToolbarWindow : Window {
 		if (this->IsWidgetLowered(WID_TN_FAST_FORWARD) != (_game_speed != 100)) {
 			this->ToggleWidgetLoweredState(WID_TN_FAST_FORWARD);
 			this->SetWidgetDirty(WID_TN_FAST_FORWARD);
+		}
+
+		const Window *main_window = FindWindowById(WindowClass::MainWindow, 0);
+		const bool underground = main_window != nullptr && main_window->viewport != nullptr && main_window->viewport->level == MapLevel::Underground;
+		if (this->IsWidgetLowered(WID_TN_UNDERGROUND) != underground) {
+			this->ToggleWidgetLoweredState(WID_TN_UNDERGROUND);
+			this->SetWidgetDirty(WID_TN_UNDERGROUND);
 		}
 	}};
 
@@ -2182,6 +2229,8 @@ struct MainToolbarWindow : Window {
 		Hotkey(0, "client_list", MTHK_CLIENT_LIST),
 		Hotkey(0, "sign_list", MTHK_SIGN_LIST),
 		Hotkey(0, "land_info", MTHK_LANDINFO),
+		/* READ OUTSIDE: players' hotkeys.cfg files keep this name. */
+		Hotkey('N', "underground", MTHK_UNDERGROUND),
 	}};
 };
 
@@ -2208,6 +2257,7 @@ static constexpr std::tuple<WidgetID, WidgetType, SpriteID> _toolbar_button_spri
 	{WID_TN_AIRCRAFT,     WWT_IMGBTN,     SPR_IMG_AIRPLANESLIST},
 	{WID_TN_ZOOM_IN,      WWT_PUSHIMGBTN, SPR_IMG_ZOOMIN},
 	{WID_TN_ZOOM_OUT,     WWT_PUSHIMGBTN, SPR_IMG_ZOOMOUT},
+	{WID_TN_UNDERGROUND,  WWT_IMGBTN,     SPR_IMG_UNDERGROUND_VIEW},
 	{WID_TN_RAILS,        WWT_IMGBTN,     SPR_IMG_BUILDRAIL},
 	{WID_TN_ROADS,        WWT_IMGBTN,     SPR_IMG_BUILDROAD},
 	{WID_TN_TRAMS,        WWT_IMGBTN,     SPR_IMG_BUILDTRAMS},

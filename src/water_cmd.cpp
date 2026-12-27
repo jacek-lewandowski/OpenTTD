@@ -45,6 +45,7 @@
 #include "town_type.h"
 #include "script/api/script_event_types.hpp"
 
+#include "underground/ramp_mouth_map.h"
 #include "table/strings.h"
 
 #include "safeguards.h"
@@ -118,6 +119,7 @@ CommandCost CmdBuildShipDepot(DoCommandFlags flags, TileIndex tile, Axis axis)
 	if (!IsValidAxis(axis)) return CMD_ERROR;
 	TileIndex tile2 = tile + TileOffsByAxis(axis);
 
+	if (IsRampMouthTile(tile) || IsRampMouthTile(tile2)) return CommandCost(STR_ERROR_MUST_REMOVE_RAMP_FIRST);
 	if (!HasTileWaterGround(tile) || !HasTileWaterGround(tile2)) {
 		return CommandCost(STR_ERROR_MUST_BE_BUILT_ON_WATER);
 	}
@@ -292,8 +294,8 @@ static CommandCost RemoveShipDepot(TileIndex tile, DoCommandFlags flags)
 
 	/* do not check for ship on tile when company goes bankrupt */
 	if (!flags.Test(DoCommandFlag::Bankrupt)) {
-		ret = EnsureNoVehicleOnGround(tile);
-		if (ret.Succeeded()) ret = EnsureNoVehicleOnGround(tile2);
+		ret = EnsureNoVehicleOnGround(OnSurface(tile));
+		if (ret.Succeeded()) ret = EnsureNoVehicleOnGround(OnSurface(tile2));
 		if (ret.Failed()) return ret;
 	}
 
@@ -343,9 +345,9 @@ static CommandCost DoBuildLock(TileIndex tile, DiagDirection dir, DoCommandFlags
 	CommandCost cost(ExpensesType::Construction);
 
 	TileIndexDiff delta = TileOffsByDiagDir(dir);
-	CommandCost ret = EnsureNoVehicleOnGround(tile);
-	if (ret.Succeeded()) ret = EnsureNoVehicleOnGround(tile + delta);
-	if (ret.Succeeded()) ret = EnsureNoVehicleOnGround(tile - delta);
+	CommandCost ret = EnsureNoVehicleOnGround(OnSurface(tile));
+	if (ret.Succeeded()) ret = EnsureNoVehicleOnGround(OnSurface(tile + delta));
+	if (ret.Succeeded()) ret = EnsureNoVehicleOnGround(OnSurface(tile - delta));
 	if (ret.Failed()) return ret;
 
 	/* middle tile */
@@ -430,9 +432,9 @@ static CommandCost RemoveLock(TileIndex tile, DoCommandFlags flags)
 	TileIndexDiff delta = TileOffsByDiagDir(GetLockDirection(tile));
 
 	/* make sure no vehicle is on the tile. */
-	CommandCost ret = EnsureNoVehicleOnGround(tile);
-	if (ret.Succeeded()) ret = EnsureNoVehicleOnGround(tile + delta);
-	if (ret.Succeeded()) ret = EnsureNoVehicleOnGround(tile - delta);
+	CommandCost ret = EnsureNoVehicleOnGround(OnSurface(tile));
+	if (ret.Succeeded()) ret = EnsureNoVehicleOnGround(OnSurface(tile + delta));
+	if (ret.Succeeded()) ret = EnsureNoVehicleOnGround(OnSurface(tile - delta));
 	if (ret.Failed()) return ret;
 
 	if (flags.Test(DoCommandFlag::Execute)) {
@@ -516,6 +518,8 @@ CommandCost CmdBuildCanal(DoCommandFlags flags, TileIndex tile, TileIndex start_
 	for (TileIndex current_tile : CreateOrthoDiagonalArea(tile, start_tile, diagonal)) {
 		CommandCost ret;
 
+		if (IsRampMouthTile(current_tile)) return CommandCost(STR_ERROR_MUST_REMOVE_RAMP_FIRST);
+
 		Slope slope = GetTileSlope(current_tile);
 		if (slope != SLOPE_FLAT && (wc != WaterClass::River || !IsInclinedSlope(slope))) {
 			return CommandCost(STR_ERROR_FLAT_LAND_REQUIRED);
@@ -598,7 +602,7 @@ static CommandCost ClearTile_Water(TileIndex tile, DoCommandFlags flags)
 			}
 
 			/* Make sure no vehicle is on the tile */
-			CommandCost ret = EnsureNoVehicleOnGround(tile);
+			CommandCost ret = EnsureNoVehicleOnGround(OnSurface(tile));
 			if (ret.Failed()) return ret;
 
 			Owner owner = GetTileOwner(tile);
@@ -634,7 +638,7 @@ static CommandCost ClearTile_Water(TileIndex tile, DoCommandFlags flags)
 			Slope slope = GetTileSlope(tile);
 
 			/* Make sure no vehicle is on the tile */
-			CommandCost ret = EnsureNoVehicleOnGround(tile);
+			CommandCost ret = EnsureNoVehicleOnGround(OnSurface(tile));
 			if (ret.Failed()) return ret;
 
 			if (flags.Test(DoCommandFlag::Execute)) {
@@ -970,6 +974,12 @@ void DrawShoreTile(Slope tileh)
 		0, 0, 0, 0, 0,  0, 0, 0, 0, 0,  0,  5,  0, 10, 15,
 	};
 
+	/* The flat map of the underground view draws coast tiles flat, and there is no flat picture of a shore. */
+	if (tileh == SLOPE_FLAT && (IsDrawingFlatMap() || IsDrawingShapes())) {
+		DrawGroundSprite(SPR_FLAT_GRASS_TILE, PAL_NONE);
+		return;
+	}
+
 	assert(!IsHalftileSlope(tileh)); // Halftile slopes need to get handled earlier.
 	assert(tileh != SLOPE_FLAT);     // Shore is never flat
 
@@ -980,6 +990,9 @@ void DrawShoreTile(Slope tileh)
 
 void DrawWaterClassGround(const TileInfo *ti)
 {
+	/* A shape has no ground, and the half of a dock on land, drawn flat for it, has no water class. */
+	if (IsDrawingShapes()) return;
+
 	switch (GetWaterClass(ti->tile)) {
 		case WaterClass::Sea:   DrawSeaWater(ti->tile); break;
 		case WaterClass::Canal: DrawCanalWater(ti->tile); break;
@@ -1127,7 +1140,7 @@ static void FloodVehicleProc(Vehicle *v, int z)
 
 static void FloodVehiclesOnTile(TileIndex tile, int z)
 {
-	for (Vehicle *v : VehiclesOnTile(tile)) {
+	for (Vehicle *v : VehiclesOnTile(OnSurface(tile))) {
 		FloodVehicleProc(v, z);
 	}
 }

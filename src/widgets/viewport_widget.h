@@ -18,6 +18,7 @@ enum ExtraViewportWidgets : WidgetID {
 	WID_EV_ZOOM_OUT,     ///< Zoom out.
 	WID_EV_MAIN_TO_VIEW, ///< Center the view of this viewport on the main view.
 	WID_EV_VIEW_TO_MAIN, ///< Center the main view on the view of this viewport.
+	WID_EV_UNDERGROUND,  ///< Switch this view between the surface and the underground.
 };
 
 #endif /* WIDGETS_VIEWPORT_WIDGET_H */

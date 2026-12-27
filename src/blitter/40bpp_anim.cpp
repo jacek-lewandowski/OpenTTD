@@ -196,6 +196,22 @@ inline void Blitter_40bppAnim::Draw(const Blitter::BlitterParams *bp, ZoomLevel 
 				case BlitterMode::ColourRemap:
 				case BlitterMode::CrashRemap:
 					if (src_px->a == 255) {
+						if constexpr (mode == BlitterMode::ColourRemap) {
+							/* Four at once while they are alike; the loop below draws what is left of the run.
+							 * Both buffers may lie in the graphics card's memory, so they are only written. */
+							for (; n >= 4; n -= 4, anim += 4, dst += 4, src_px += 4, src_n += 4) {
+								std::array<uint8_t, 4> r;
+								const FourPixelRemap four = RemapFourPixels(src_n, remap, r);
+								if (four == FourPixelRemap::AllDrawn) {
+									std::copy_n(r.begin(), 4, anim);
+									std::copy_n(src_px, 4, dst);
+								} else if (four == FourPixelRemap::Differ) {
+									break;
+								}
+							}
+							if (n == 0) break;
+						}
+
 						do {
 							uint8_t m = GB(*src_n, 0, 8);
 							/* In case the m-channel is zero, only apply the crash remap by darkening the RGB colour. */
@@ -296,6 +312,15 @@ inline void Blitter_40bppAnim::Draw(const Blitter::BlitterParams *bp, ZoomLevel 
 
 				default:
 					if (src_px->a == 255) {
+						/* Both buffers may lie in the graphics card's memory, so they are only written. */
+						for (; n >= 4; n -= 4, anim += 4, dst += 4, src_px += 4, src_n += 4) {
+							const uint8_t indexes[4] = {static_cast<uint8_t>(src_n[0]), static_cast<uint8_t>(src_n[1]),
+									static_cast<uint8_t>(src_n[2]), static_cast<uint8_t>(src_n[3])};
+							std::copy_n(indexes, 4, anim);
+							std::copy_n(src_px, 4, dst);
+						}
+						if (n == 0) break;
+
 						do {
 							*anim++ = GB(*src_n, 0, 8);
 							*dst++ = src_px->data;

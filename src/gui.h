@@ -13,6 +13,7 @@
 #include "rail_type.h"
 #include "road_type.h"
 #include "vehicle_type.h"
+#include "underground/underground_type.h"
 #include "economy_type.h"
 #include "tile_type.h"
 #include "transport_type.h"
@@ -42,7 +43,7 @@ void ShowGenerateLandscape();
 void ShowHeightmapLoad();
 
 /* misc_gui.cpp */
-void ShowLandInfo(TileIndex tile);
+void ShowLandInfo(TileIndex tile, MapLevel level = MapLevel::Surface);
 void ShowAboutWindow();
 void ShowEstimatedCostOrIncome(Money cost, int x, int y);
 
@@ -65,7 +66,7 @@ void ShowSubsidiesList();
 void ShowStoryBook(CompanyID company, StoryPageID page_id = StoryPageID::Invalid(), bool centered = false);
 
 /* viewport_gui.cpp */
-void ShowExtraViewportWindow(TileIndex tile = INVALID_TILE);
+void ShowExtraViewportWindow(TileIndex tile = INVALID_TILE, MapLevel level = MapLevel::Surface);
 void ShowExtraViewportWindowForTileUnderCursor();
 
 /* bridge_gui.cpp */

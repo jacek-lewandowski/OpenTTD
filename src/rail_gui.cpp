@@ -43,6 +43,9 @@
 #include "timer/timer.h"
 #include "timer/timer_game_calendar.h"
 #include "picker_gui.h"
+#include "underground/rail_location.h"
+#include "underground/underground_cmd.h"
+#include "underground/underground_ramp_gui.h"
 
 #include "station_map.h"
 #include "tunnelbridge_map.h"
@@ -76,6 +79,7 @@ static StationPickerSelection _station_gui; ///< Settings of the station picker.
 
 
 static void HandleStationPlacement(TileIndex start, TileIndex end);
+static void BuildStationAfterSelection(TileArea ta, uint8_t numtracks, uint8_t platlength);
 static void ShowBuildTrainDepotPicker(Window *parent);
 static void ShowBuildWaypointPicker(Window *parent);
 static Window *ShowStationBuilder(Window *parent);
@@ -103,6 +107,15 @@ void CcPlaySound_CONSTRUCTION_RAIL(Commands, const CommandCost &result, TileInde
 
 static void GenericPlaceRail(TileIndex tile, Track track)
 {
+	if (GetPlacementLevel() == MapLevel::Underground) {
+		if (_remove_button_clicked) {
+			Command<Commands::RemoveUndergroundRail>::Post(STR_ERROR_CAN_T_REMOVE_RAILROAD_TRACK, CcPlaySound_CONSTRUCTION_RAIL, tile, track);
+		} else {
+			Command<Commands::BuildUndergroundRail>::Post(STR_ERROR_CAN_T_BUILD_RAILROAD_TRACK, CcPlaySound_CONSTRUCTION_RAIL, tile, _cur_railtype, track);
+		}
+		return;
+	}
+
 	if (_remove_button_clicked) {
 		Command<Commands::RemoveRail>::Post(STR_ERROR_CAN_T_REMOVE_RAILROAD_TRACK, CcPlaySound_CONSTRUCTION_RAIL,
 				tile, track);
@@ -212,21 +225,19 @@ static void PlaceRail_Station(TileIndex tile)
 		int h = _settings_client.gui.station_platlength;
 		if (_station_gui.axis == Axis::X) std::swap(w, h);
 
-		StationPickerSelection params = _station_gui;
-		RailType rt = _cur_railtype;
-		uint8_t numtracks = _settings_client.gui.station_numtracks;
-		uint8_t platlength = _settings_client.gui.station_platlength;
-		bool adjacent = IsCtrlPressed();
+		BuildStationAfterSelection(TileArea(tile, w, h), _settings_client.gui.station_numtracks, _settings_client.gui.station_platlength);
+	}
+}
 
-		auto proc = [=](bool test, StationID to_join) -> bool {
-			if (test) {
-				return Command<Commands::BuildRailStation>::Do(CommandFlagsToDCFlags(GetCommandFlags<Commands::BuildRailStation>()), tile, rt, params.axis, numtracks, platlength, params.sel_class, params.sel_type, StationID::Invalid(), adjacent).Succeeded();
-			} else {
-				return Command<Commands::BuildRailStation>::Post(STR_ERROR_CAN_T_BUILD_RAILROAD_STATION, CcStation, tile, rt, params.axis, numtracks, platlength, params.sel_class, params.sel_type, to_join, adjacent);
-			}
-		};
-
-		ShowSelectStationIfNeeded(TileArea(tile, w, h), proc);
+/** Post the command of the level that builds, changes or converts one signal. */
+static void PostBuildSignal(StringID error, TileIndex tile, Track track, SignalType sigtype, SignalVariant sigvar, bool convert, SignalType cycle_start, SignalType cycle_end)
+{
+	if (GetPlacementLevel() == MapLevel::Underground) {
+		Command<Commands::BuildUndergroundSignal>::Post(error, CcPlaySound_CONSTRUCTION_RAIL,
+				tile, track, sigtype, sigvar, convert, false, IsCtrlPressed(), cycle_start, cycle_end, 0, 0);
+	} else {
+		Command<Commands::BuildSignal>::Post(error, CcPlaySound_CONSTRUCTION_RAIL,
+				tile, track, sigtype, sigvar, convert, false, IsCtrlPressed(), cycle_start, cycle_end, 0, 0);
 	}
 }
 
@@ -237,7 +248,8 @@ static void PlaceRail_Station(TileIndex tile)
  */
 static void GenericPlaceSignals(TileIndex tile)
 {
-	TrackBits trackbits = TrackdirBitsToTrackBits(GetTileTrackStatus(tile, TransportType::Rail, RoadTramType::Invalid).trackdirs);
+	const MapLocation location{GetPlacementLevel(), tile};
+	TrackBits trackbits = TrackdirBitsToTrackBits(GetRailTrackStatus(location).trackdirs);
 
 	if (trackbits.Any(TRACK_BIT_VERT)) { // N-S direction
 		trackbits = (_tile_fract_coords.x <= _tile_fract_coords.y) ? Track::Right : Track::Left;
@@ -250,11 +262,16 @@ static void GenericPlaceSignals(TileIndex tile)
 	Track track = FindFirstTrack(trackbits);
 
 	if (_remove_button_clicked) {
-		Command<Commands::RemoveSignal>::Post(STR_ERROR_CAN_T_REMOVE_SIGNALS_FROM, CcPlaySound_CONSTRUCTION_RAIL, tile, track);
+		if (location.level == MapLevel::Underground) {
+			Command<Commands::RemoveUndergroundSignal>::Post(STR_ERROR_CAN_T_REMOVE_SIGNALS_FROM, CcPlaySound_CONSTRUCTION_RAIL, tile, track);
+		} else {
+			Command<Commands::RemoveSignal>::Post(STR_ERROR_CAN_T_REMOVE_SIGNALS_FROM, CcPlaySound_CONSTRUCTION_RAIL, tile, track);
+		}
 	} else {
 		/* Which signals should we cycle through? */
-		bool tile_has_signal = IsPlainRailTile(tile) && IsValidTrack(track) && HasSignalOnTrack(tile, track);
-		SignalType cur_signal_on_tile = tile_has_signal ? GetSignalType(tile, track) : _cur_signal_type;
+		bool tile_has_signal = IsValidTrack(track) && (HasSignalOnTrackdirAt(location, TrackToTrackdir(track)) ||
+				HasSignalOnTrackdirAt(location, ReverseTrackdir(TrackToTrackdir(track))));
+		SignalType cur_signal_on_tile = tile_has_signal ? GetSignalTypeAt(location, track) : _cur_signal_type;
 		SignalType cycle_start;
 		SignalType cycle_end;
 
@@ -277,13 +294,11 @@ static void GenericPlaceSignals(TileIndex tile)
 
 		if (FindWindowById(WindowClass::BuildSignal, 0) != nullptr) {
 			/* signal GUI is used */
-			Command<Commands::BuildSignal>::Post(_convert_signal_button ? STR_ERROR_SIGNAL_CAN_T_CONVERT_SIGNALS_HERE : STR_ERROR_CAN_T_BUILD_SIGNALS_HERE, CcPlaySound_CONSTRUCTION_RAIL,
-				tile, track, _cur_signal_type, _cur_signal_variant, _convert_signal_button, false, IsCtrlPressed(), cycle_start, cycle_end, 0, 0);
+			PostBuildSignal(_convert_signal_button ? STR_ERROR_SIGNAL_CAN_T_CONVERT_SIGNALS_HERE : STR_ERROR_CAN_T_BUILD_SIGNALS_HERE,
+					tile, track, _cur_signal_type, _cur_signal_variant, _convert_signal_button, cycle_start, cycle_end);
 		} else {
 			SignalVariant sigvar = TimerGameCalendar::year < _settings_client.gui.semaphore_build_before ? SignalVariant::Semaphore : SignalVariant::Electric;
-			Command<Commands::BuildSignal>::Post(STR_ERROR_CAN_T_BUILD_SIGNALS_HERE, CcPlaySound_CONSTRUCTION_RAIL,
-				tile, track, _settings_client.gui.default_signal_type, sigvar, false, false, IsCtrlPressed(), cycle_start, cycle_end, 0, 0);
-
+			PostBuildSignal(STR_ERROR_CAN_T_BUILD_SIGNALS_HERE, tile, track, _settings_client.gui.default_signal_type, sigvar, false, cycle_start, cycle_end);
 		}
 	}
 }
@@ -389,6 +404,17 @@ static void BuildRailClick_Remove(Window *w)
 
 static void DoRailroadTrack(Track track)
 {
+	if (GetPlacementLevel() == MapLevel::Underground) {
+		const TileIndex end = TileVirtXY(_thd.selend.x, _thd.selend.y);
+		const TileIndex start = TileVirtXY(_thd.selstart.x, _thd.selstart.y);
+		if (_remove_button_clicked) {
+			Command<Commands::RemoveUndergroundRailLong>::Post(STR_ERROR_CAN_T_REMOVE_RAILROAD_TRACK, CcPlaySound_CONSTRUCTION_RAIL, end, start, track);
+		} else {
+			Command<Commands::BuildUndergroundRailLong>::Post(STR_ERROR_CAN_T_BUILD_RAILROAD_TRACK, CcPlaySound_CONSTRUCTION_RAIL, end, start, _cur_railtype, track);
+		}
+		return;
+	}
+
 	if (_remove_button_clicked) {
 		Command<Commands::RemoveRailLong>::Post(STR_ERROR_CAN_T_REMOVE_RAILROAD_TRACK, CcPlaySound_CONSTRUCTION_RAIL,
 				TileVirtXY(_thd.selend.x, _thd.selend.y), TileVirtXY(_thd.selstart.x, _thd.selstart.y), track);
@@ -427,15 +453,28 @@ static void HandleAutoSignalPlacement()
 
 	/* _settings_client.gui.drag_signals_density is given as a parameter such that each user
 	 * in a network game can specify their own signal density */
+	const bool below = GetPlacementLevel() == MapLevel::Underground;
+	const TileIndex start = TileVirtXY(_thd.selstart.x, _thd.selstart.y);
+	const TileIndex end = TileVirtXY(_thd.selend.x, _thd.selend.y);
 	if (_remove_button_clicked) {
-		Command<Commands::RemoveSignalLong>::Post(STR_ERROR_CAN_T_REMOVE_SIGNALS_FROM, CcPlaySound_CONSTRUCTION_RAIL,
-				TileVirtXY(_thd.selstart.x, _thd.selstart.y), TileVirtXY(_thd.selend.x, _thd.selend.y), track, IsCtrlPressed());
+		if (below) {
+			Command<Commands::RemoveUndergroundSignalLong>::Post(STR_ERROR_CAN_T_REMOVE_SIGNALS_FROM, CcPlaySound_CONSTRUCTION_RAIL, start, end, track, IsCtrlPressed());
+		} else {
+			Command<Commands::RemoveSignalLong>::Post(STR_ERROR_CAN_T_REMOVE_SIGNALS_FROM, CcPlaySound_CONSTRUCTION_RAIL, start, end, track, IsCtrlPressed());
+		}
 	} else {
 		bool sig_gui = FindWindowById(WindowClass::BuildSignal, 0) != nullptr;
 		SignalType sigtype = sig_gui ? _cur_signal_type : _settings_client.gui.default_signal_type;
 		SignalVariant sigvar = sig_gui ? _cur_signal_variant : (TimerGameCalendar::year < _settings_client.gui.semaphore_build_before ? SignalVariant::Semaphore : SignalVariant::Electric);
-		Command<Commands::BuildSignalLong>::Post(STR_ERROR_CAN_T_BUILD_SIGNALS_HERE, CcPlaySound_CONSTRUCTION_RAIL,
-				TileVirtXY(_thd.selstart.x, _thd.selstart.y), TileVirtXY(_thd.selend.x, _thd.selend.y), track, sigtype, sigvar, false, IsCtrlPressed(), !_settings_client.gui.drag_signals_fixed_distance, _settings_client.gui.drag_signals_density);
+		const bool minimise_gaps = !_settings_client.gui.drag_signals_fixed_distance;
+		const uint8_t density = _settings_client.gui.drag_signals_density;
+		if (below) {
+			Command<Commands::BuildUndergroundSignalLong>::Post(STR_ERROR_CAN_T_BUILD_SIGNALS_HERE, CcPlaySound_CONSTRUCTION_RAIL,
+					start, end, track, sigtype, sigvar, false, IsCtrlPressed(), minimise_gaps, density);
+		} else {
+			Command<Commands::BuildSignalLong>::Post(STR_ERROR_CAN_T_BUILD_SIGNALS_HERE, CcPlaySound_CONSTRUCTION_RAIL,
+					start, end, track, sigtype, sigvar, false, IsCtrlPressed(), minimise_gaps, density);
+		}
 	}
 }
 
@@ -468,7 +507,7 @@ struct BuildRailToolbarWindow : Window {
 	static inline const std::initializer_list<WidgetID> can_build_widgets = {
 		WID_RAT_BUILD_NS, WID_RAT_BUILD_X, WID_RAT_BUILD_EW, WID_RAT_BUILD_Y, WID_RAT_AUTORAIL,
 		WID_RAT_BUILD_DEPOT, WID_RAT_BUILD_WAYPOINT, WID_RAT_BUILD_STATION, WID_RAT_BUILD_SIGNALS,
-		WID_RAT_BUILD_BRIDGE, WID_RAT_BUILD_TUNNEL, WID_RAT_CONVERT_RAIL,
+		WID_RAT_BUILD_BRIDGE, WID_RAT_BUILD_TUNNEL, WID_RAT_CONVERT_RAIL, WID_RAT_BUILD_RAMP,
 	};
 
 	void OnInvalidateData([[maybe_unused]] int data = 0, [[maybe_unused]] bool gui_scope = true) override
@@ -601,6 +640,7 @@ struct BuildRailToolbarWindow : Window {
 			case WID_RAT_BUILD_BRIDGE: return SPR_CURSOR_BRIDGE;
 			case WID_RAT_BUILD_TUNNEL: return GetRailTypeInfo(_cur_railtype)->cursor.tunnel;
 			case WID_RAT_CONVERT_RAIL: return GetRailTypeInfo(_cur_railtype)->cursor.convert;
+			case WID_RAT_BUILD_RAMP: return SPR_CURSOR_UNDERGROUND_RAMP;
 			default: NOT_REACHED();
 		}
 	}
@@ -626,10 +666,31 @@ struct BuildRailToolbarWindow : Window {
 			case WID_RAT_BUILD_BRIDGE: return HT_RECT;
 			case WID_RAT_BUILD_TUNNEL: return HT_SPECIAL;
 			case WID_RAT_CONVERT_RAIL: return HT_RECT | HT_DIAGONAL;
+			case WID_RAT_BUILD_RAMP: return HT_SPECIAL;
 			default: NOT_REACHED();
 		}
 	}
 
+
+	/** The tools that have a meaning underground; the others work on the surface only. */
+	MapLevels GetPlacementLevels() const override
+	{
+		switch (this->last_user_action) {
+			case WID_RAT_BUILD_NS:
+			case WID_RAT_BUILD_X:
+			case WID_RAT_BUILD_EW:
+			case WID_RAT_BUILD_Y:
+			case WID_RAT_AUTORAIL:
+			case WID_RAT_DEMOLISH:
+			case WID_RAT_CONVERT_RAIL:
+			case WID_RAT_BUILD_RAMP:
+			case WID_RAT_BUILD_SIGNALS:
+			case WID_RAT_BUILD_STATION:
+				return {MapLevel::Surface, MapLevel::Underground};
+			default:
+				return MapLevel::Surface;
+		}
+	}
 
 	void OnClick([[maybe_unused]] Point pt, WidgetID widget, [[maybe_unused]] int click_count) override
 	{
@@ -687,6 +748,10 @@ struct BuildRailToolbarWindow : Window {
 	void OnPlaceObject([[maybe_unused]] Point pt, TileIndex tile) override
 	{
 		switch (this->last_user_action) {
+			case WID_RAT_BUILD_RAMP:
+				PlaceRamp(pt, TransportType::Rail, _cur_railtype, INVALID_ROADTYPE);
+				break;
+
 			case WID_RAT_BUILD_NS:
 				VpStartPlaceSizing(tile, VPM_FIX_VERTICAL | VPM_RAILDIRS, DDSP_PLACE_RAIL);
 				break;
@@ -779,7 +844,11 @@ struct BuildRailToolbarWindow : Window {
 					break;
 
 				case DDSP_CONVERT_RAIL:
-					Command<Commands::ConvertRail>::Post(STR_ERROR_CAN_T_CONVERT_RAIL, CcPlaySound_CONSTRUCTION_RAIL, end_tile, start_tile, _cur_railtype, IsCtrlPressed());
+					if (GetPlacementLevel() == MapLevel::Underground) {
+						Command<Commands::ConvertUndergroundRail>::Post(STR_ERROR_CAN_T_CONVERT_RAIL, CcPlaySound_CONSTRUCTION_RAIL, end_tile, start_tile, _cur_railtype, IsCtrlPressed());
+					} else {
+						Command<Commands::ConvertRail>::Post(STR_ERROR_CAN_T_CONVERT_RAIL, CcPlaySound_CONSTRUCTION_RAIL, end_tile, start_tile, _cur_railtype, IsCtrlPressed());
+					}
 					break;
 
 				case DDSP_REMOVE_STATION:
@@ -788,7 +857,11 @@ struct BuildRailToolbarWindow : Window {
 						/* Station */
 						if (_remove_button_clicked) {
 							bool keep_rail = !IsCtrlPressed();
-							Command<Commands::RemoveFromRailStation>::Post(STR_ERROR_CAN_T_REMOVE_PART_OF_STATION, CcPlaySound_CONSTRUCTION_RAIL, end_tile, start_tile, keep_rail);
+							if (GetPlacementLevel() == MapLevel::Underground) {
+								Command<Commands::RemoveFromUndergroundRailStation>::Post(STR_ERROR_CAN_T_REMOVE_PART_OF_STATION, CcPlaySound_CONSTRUCTION_RAIL, end_tile, start_tile, keep_rail);
+							} else {
+								Command<Commands::RemoveFromRailStation>::Post(STR_ERROR_CAN_T_REMOVE_PART_OF_STATION, CcPlaySound_CONSTRUCTION_RAIL, end_tile, start_tile, keep_rail);
+							}
 						} else {
 							HandleStationPlacement(start_tile, end_tile);
 						}
@@ -837,6 +910,10 @@ struct BuildRailToolbarWindow : Window {
 
 	void OnPlacePresize([[maybe_unused]] Point pt, TileIndex tile) override
 	{
+		if (this->last_user_action == WID_RAT_BUILD_RAMP) {
+			ShowRampPreview(this, pt, TransportType::Rail, _cur_railtype, INVALID_ROADTYPE);
+			return;
+		}
 		Command<Commands::BuildTunnel>::Do(DoCommandFlag::Auto, tile, TransportType::Rail, _cur_railtype, INVALID_ROADTYPE);
 		VpSetPresizeRange(tile, _build_tunnel_endtile == INVALID_TILE ? tile : _build_tunnel_endtile);
 	}
@@ -906,6 +983,8 @@ struct BuildRailToolbarWindow : Window {
 		Hotkey('T', "tunnel", WID_RAT_BUILD_TUNNEL),
 		Hotkey('R', "remove", WID_RAT_REMOVE),
 		Hotkey('C', "convert", WID_RAT_CONVERT_RAIL),
+		/* READ OUTSIDE: players' hotkeys.cfg files keep this name. */
+		Hotkey('Y', "ramp", WID_RAT_BUILD_RAMP),
 		Hotkey(WKC_L_BRACKET, "prev_railtype", to_underlying(SpecialListHotkeys::PreviousItem)),
 		Hotkey(WKC_R_BRACKET, "next_railtype", to_underlying(SpecialListHotkeys::NextItem)),
 		Hotkey(WKC_L_BRACKET | WKC_CTRL, "first_railtype", to_underlying(SpecialListHotkeys::FirstItem)),
@@ -947,6 +1026,8 @@ static constexpr std::initializer_list<NWidgetPart> _nested_build_rail_widgets =
 						SetFill(0, 1), SetToolbarMinimalSize(2), SetSpriteTip(SPR_IMG_BRIDGE, STR_RAIL_TOOLBAR_TOOLTIP_BUILD_RAILROAD_BRIDGE),
 		NWidget(WWT_IMGBTN, Colours::DarkGreen, WID_RAT_BUILD_TUNNEL),
 						SetFill(0, 1), SetToolbarMinimalSize(1), SetSpriteTip(SPR_IMG_TUNNEL_RAIL, STR_RAIL_TOOLBAR_TOOLTIP_BUILD_RAILROAD_TUNNEL),
+		NWidget(WWT_IMGBTN, Colours::DarkGreen, WID_RAT_BUILD_RAMP),
+						SetFill(0, 1), SetToolbarMinimalSize(1), SetSpriteTip(SPR_IMG_UNDERGROUND_RAMP, STR_TOOLBAR_TOOLTIP_BUILD_RAMP),
 		NWidget(WWT_IMGBTN, Colours::DarkGreen, WID_RAT_REMOVE),
 						SetFill(0, 1), SetToolbarMinimalSize(1), SetSpriteTip(SPR_IMG_REMOVE, STR_RAIL_TOOLBAR_TOOLTIP_TOGGLE_BUILD_REMOVE_FOR),
 		NWidget(WWT_IMGBTN, Colours::DarkGreen, WID_RAT_CONVERT_RAIL),
@@ -1000,11 +1081,31 @@ static void HandleStationPlacement(TileIndex start, TileIndex end)
 
 	if (_station_gui.axis == Axis::X) std::swap(numtracks, platlength);
 
+	BuildStationAfterSelection(ta, numtracks, platlength);
+}
+
+/**
+ * Build a rail station of the picked kind, after the choice of a station to join where one is asked for.
+ * @param ta The area of the station.
+ * @param numtracks Number of tracks.
+ * @param platlength Length of the platforms.
+ */
+static void BuildStationAfterSelection(TileArea ta, uint8_t numtracks, uint8_t platlength)
+{
 	StationPickerSelection params = _station_gui;
 	RailType rt = _cur_railtype;
 	bool adjacent = IsCtrlPressed();
+	/* Taken now: the window to join a station posts later, with the pointer on that window. */
+	const MapLevel level = GetPlacementLevel();
 
 	auto proc = [=](bool test, StationID to_join) -> bool {
+		if (level == MapLevel::Underground) {
+			/* Platforms underground are the standard ones, whatever the picker holds. */
+			if (test) {
+				return Command<Commands::BuildUndergroundRailStation>::Do(CommandFlagsToDCFlags(GetCommandFlags<Commands::BuildUndergroundRailStation>()), ta.tile, rt, params.axis, numtracks, platlength, StationID::Invalid(), adjacent).Succeeded();
+			}
+			return Command<Commands::BuildUndergroundRailStation>::Post(STR_ERROR_CAN_T_BUILD_RAILROAD_STATION, CcStation, ta.tile, rt, params.axis, numtracks, platlength, to_join, adjacent);
+		}
 		if (test) {
 			return Command<Commands::BuildRailStation>::Do(CommandFlagsToDCFlags(GetCommandFlags<Commands::BuildRailStation>()), ta.tile, rt, params.axis, numtracks, platlength, params.sel_class, params.sel_type, StationID::Invalid(), adjacent).Succeeded();
 		} else {
@@ -1022,6 +1123,9 @@ static void HandleStationPlacement(TileIndex start, TileIndex end)
  */
 static bool StationUsesDefaultType(const BaseStation *bst)
 {
+	/* Platforms underground are the standard ones. */
+	if (Station::IsExpected(bst) && !Station::From(bst)->underground_platforms.IsEmpty()) return true;
+
 	for (TileIndex t : bst->train_station) {
 		if (bst->TileBelongsToRailStation(t) && HasStationRail(t) && GetCustomStationSpecIndex(t) == 0) return true;
 	}

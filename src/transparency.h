@@ -40,6 +40,8 @@ extern TransparencyOptions _transparency_lock;
 extern TransparencyOptions _invisibility_opt;
 extern DisplayOptions _display_opt;
 extern StationFacilities _facility_display_opt;
+extern bool _underground_station_names; ///< Show the names of stations that have a part underground.
+extern bool _surface_station_names; ///< Show the names of stations that have a part on the surface.
 
 /**
  * Check if the transparency option bit is set

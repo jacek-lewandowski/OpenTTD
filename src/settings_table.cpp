@@ -167,7 +167,8 @@ static void RedrawSmallmap(int32_t)
 {
 	BuildLandLegend();
 	BuildOwnerLegend();
-	SetWindowClassesDirty(WindowClass::SmallMap);
+	/* The small map keeps colours between redraws, so marking it dirty would show the old scheme. */
+	InvalidateWindowClassesData(WindowClass::SmallMap, 2);
 }
 
 /** Redraw linkgraph links after a colour scheme change. */

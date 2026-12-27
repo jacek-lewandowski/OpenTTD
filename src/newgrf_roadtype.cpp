@@ -16,6 +16,10 @@
 #include "depot_base.h"
 #include "town.h"
 #include "tunnelbridge_map.h"
+#include "underground/underground_map.h"
+
+#include "underground/ramp_mouth_map.h"
+#include "underground/underground_ramp.h"
 
 #include "safeguards.h"
 
@@ -38,12 +42,13 @@ uint32_t GetTrackTypes(TileIndex tile, const GRFFile *grffile)
 {
 	uint8_t road = 0xFF;
 	uint8_t tram = 0xFF;
-	if (MayHaveRoad(tile)) {
-		if (auto tt = GetRoadTypeRoad(tile); tt != INVALID_ROADTYPE) {
+	if (MayHaveRoad(tile) || IsRampMouthTile(tile)) {
+		const bool mouth = IsRampMouthTile(tile);
+		if (auto tt = mouth ? GetRampRoadType(tile, RoadTramType::Road) : GetRoadTypeRoad(tile); tt != INVALID_ROADTYPE) {
 			road = GetReverseRoadTypeTranslation(tt, grffile);
 			if (road == 0xFF) road = 0xFE;
 		}
-		if (auto tt = GetRoadTypeTram(tile); tt != INVALID_ROADTYPE) {
+		if (auto tt = mouth ? GetRampRoadType(tile, RoadTramType::Tram) : GetRoadTypeTram(tile); tt != INVALID_ROADTYPE) {
 			tram = GetReverseRoadTypeTranslation(tt, grffile);
 			if (tram == 0xFF) tram = 0xFE;
 		}
@@ -241,6 +246,8 @@ void ConvertRoadTypes()
 		if (!it->label.Empty() && rt != std::distance(std::begin(_roadtype_list), it)) needs_conversion = true;
 	}
 	if (!needs_conversion) return;
+
+	ConvertUndergroundRoadTypes(roadtype_conversion_map);
 
 	for (TileIndex t : Map::Iterate()) {
 		switch (GetTileType(t)) {

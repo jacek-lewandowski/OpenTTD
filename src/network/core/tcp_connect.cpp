@@ -276,10 +276,9 @@ bool TCPConnecter::CheckActivity()
 		case Status::Init:
 			/* Start the thread delayed, so the vtable is loaded. This allows classes
 			 * to overload functions used by Resolve() (in case threading is disabled). */
-			if (StartNewThread(&this->resolve_thread, "ottd:resolve", &TCPConnecter::ResolveThunk, this)) {
-				this->status = Status::Resolving;
-				return false;
-			}
+			/* Set before the thread runs: it may be done before this function goes on. */
+			this->status = Status::Resolving;
+			if (StartNewThread(&this->resolve_thread, "ottd:resolve", &TCPConnecter::ResolveThunk, this)) return false;
 
 			/* No threads, do a blocking resolve. */
 			this->Resolve();

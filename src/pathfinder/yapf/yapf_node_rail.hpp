@@ -72,6 +72,7 @@ struct CYapfRailSegment {
 	int cost = -1;
 	TileIndex last_signal_tile = INVALID_TILE;
 	Trackdir last_signal_td = Trackdir::Invalid;
+	TileIndex mouth = INVALID_TILE; ///< the ramp mouth the segment ends in front of, whatever rail type its ramp has
 	EndSegmentReasons end_segment_reason{};
 	CYapfRailSegment *hash_next = nullptr;
 

@@ -10,6 +10,8 @@
 #include "stdafx.h"
 #include "station_map.h"
 #include "tunnelbridge_map.h"
+#include "underground/ramp_mouth_map.h"
+#include "underground/underground_ramp.h"
 
 #include "safeguards.h"
 
@@ -40,6 +42,8 @@ bool MayHaveRoad(Tile t)
  * Special behaviour:
  * - road depots: entrance is treated as road piece
  * - road tunnels: entrance is treated as road piece
+ * - ramp mouths: as a tunnel entrance, with the road and tram of the ramp; MayHaveRoad stays false for them, as their map bits
+ *   hold no road type, so a caller asks GetRampRoadType and not GetRoadType there
  * - bridge ramps: start of the ramp is treated as road piece
  * - bridge middle parts: bridge itself is ignored
  *
@@ -53,6 +57,12 @@ bool MayHaveRoad(Tile t)
  */
 RoadBits GetAnyRoadBits(Tile tile, RoadTramType rtt, bool straight_tunnel_bridge_entrance)
 {
+	if (IsRampMouthTile(tile)) {
+		if (GetRampRoadType(TileIndex(tile), rtt) == INVALID_ROADTYPE) return {};
+		const DiagDirection down = GetRampMouthDirection(tile);
+		return straight_tunnel_bridge_entrance ? AxisToRoadBits(DiagDirToAxis(down)) : DiagDirToRoadBits(ReverseDiagDir(down));
+	}
+
 	if (!MayHaveRoad(tile) || !HasTileRoadType(tile, rtt)) return {};
 
 	switch (GetTileType(tile)) {

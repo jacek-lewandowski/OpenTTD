@@ -1090,7 +1090,7 @@ public:
 				if (IsCtrlPressed()) {
 					ShowExtraViewportWindow(i->location.GetCentreTile());
 				} else {
-					ScrollMainWindowToTile(i->location.GetCentreTile());
+					ScrollMainWindowToThing(i->location.GetCentreTile());
 				}
 				break;
 			}
@@ -1813,7 +1813,7 @@ public:
 					if (IsCtrlPressed()) {
 						ShowExtraViewportWindow((*it)->location.tile);
 					} else {
-						ScrollMainWindowToTile((*it)->location.tile);
+						ScrollMainWindowToThing((*it)->location.tile);
 					}
 				}
 				break;

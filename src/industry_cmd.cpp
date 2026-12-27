@@ -1492,7 +1492,7 @@ static CommandCost CheckIfIndustryTilesAreFree(TileIndex tile, const IndustryTil
 				return CommandCost(STR_ERROR_SITE_UNSUITABLE);
 			}
 		} else {
-			CommandCost ret = EnsureNoVehicleOnGround(cur_tile);
+			CommandCost ret = EnsureNoVehicleOnGround(OnSurface(cur_tile));
 			if (ret.Failed()) return ret;
 			if (IsBridgeAbove(cur_tile)) return CommandCost(STR_ERROR_SITE_UNSUITABLE);
 

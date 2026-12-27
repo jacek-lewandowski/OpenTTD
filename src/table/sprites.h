@@ -58,7 +58,8 @@ static const SpriteID SPR_LARGE_SMALL_WINDOW = 682;
 /** @{
  * Extra graphic spritenumbers */
 static const SpriteID SPR_OPENTTD_BASE   = 4896;
-static const uint16_t OPENTTD_SPRITE_COUNT = 192;
+/* READ OUTSIDE: openttd.grf must hold this many; NewGRF sprites are numbered after them. */
+static const uint16_t OPENTTD_SPRITE_COUNT = 230;
 /** @} */
 
 /** @{
@@ -188,6 +189,22 @@ static const SpriteID SPR_PLAYER_HOST                = SPR_OPENTTD_BASE + 190;
 static const SpriteID SPR_EXTRA_MENU                 = SPR_OPENTTD_BASE + 191;
 
 static const SpriteID SPR_IMG_CARGOFLOW              = SPR_OPENTTD_BASE + 174;
+
+/** @{
+ * Underground: buttons, pointer and the plain lines of ramps, written by fork/tools/underground_tables.py. */
+static const SpriteID SPR_IMG_UNDERGROUND_VIEW       = SPR_OPENTTD_BASE + 192;
+static const SpriteID SPR_IMG_UNDERGROUND_RAMP       = SPR_OPENTTD_BASE + 193;
+static const CursorID SPR_CURSOR_UNDERGROUND_RAMP    = SPR_OPENTTD_BASE + 194;
+/* On the flat plane, four each by DiagDirection: the way the arrow points, the edge of the bar. */
+static const SpriteID SPR_UNDERGROUND_RAMP_ARROW     = SPR_OPENTTD_BASE + 195;
+static const SpriteID SPR_UNDERGROUND_MOUTH_BAR      = SPR_OPENTTD_BASE + 199;
+static const SpriteID SPR_UNDERGROUND_PLANE_BAR      = SPR_OPENTTD_BASE + 203;
+static const SpriteID SPR_UNDERGROUND_SIDE_LINES     = SPR_OPENTTD_BASE + 207; ///< By Axis.
+/* Ramp tool: the arrows start at the corner that moves; the crosses are by SlopeToSpriteOffset. */
+static const SpriteID SPR_UNDERGROUND_CORNER_UP      = SPR_OPENTTD_BASE + 209;
+static const SpriteID SPR_UNDERGROUND_CORNER_DOWN    = SPR_OPENTTD_BASE + 210;
+static const SpriteID SPR_UNDERGROUND_BLOCKED        = SPR_OPENTTD_BASE + 211; ///< 19 sprites.
+/** @} */
 
 static const SpriteID SPR_SIGNALS_BASE  = SPR_OPENTTD_BASE + OPENTTD_SPRITE_COUNT;
 static const uint16_t PRESIGNAL_SPRITE_COUNT                   =  48;
@@ -343,7 +360,8 @@ static const uint16_t EMPTY_BOUNDING_BOX_SPRITE_COUNT = 1;
 /** @{
  * Black palette sprite, needed for painting (fictive) tiles outside map. */
 static const SpriteID SPR_PALETTE_BASE = SPR_EMPTY_BOUNDING_BOX + EMPTY_BOUNDING_BOX_SPRITE_COUNT;
-static const uint16_t PALETTE_SPRITE_COUNT = 1;
+/* READ OUTSIDE: openttd.grf must hold this many; NewGRF sprites are numbered after them. */
+static const uint16_t PALETTE_SPRITE_COUNT = 7;
 /** @} */
 
 /** @{
@@ -1798,5 +1816,12 @@ static const PaletteID PALETTE_CHURCH_RED          = 1438; ///< Recolour sprite 
 static const PaletteID PALETTE_CHURCH_CREAM        = 1439; ///< Recolour sprite for white churches
 
 static const PaletteID PALETTE_ALL_BLACK           = SPR_PALETTE_BASE; ///< Exchange any colour by black, needed for painting fictive tiles outside map
+/* The underground view's tables, in openttd.grf: the flat map takes one of the first four, a building's shape the last two. */
+static const PaletteID PALETTE_UNDERGROUND_DARK      = SPR_PALETTE_BASE + 1;
+static const PaletteID PALETTE_UNDERGROUND_DARK_BARE = SPR_PALETTE_BASE + 2;
+static const PaletteID PALETTE_UNDERGROUND_DARK_GREY = SPR_PALETTE_BASE + 3;
+static const PaletteID PALETTE_UNDERGROUND_PATCH     = SPR_PALETTE_BASE + 4;
+static const PaletteID PALETTE_UNDERGROUND_GLASS     = SPR_PALETTE_BASE + 5;
+static const PaletteID PALETTE_UNDERGROUND_LINES     = SPR_PALETTE_BASE + 6;
 
 #endif /* SPRITES_H */

@@ -13,6 +13,8 @@
 #include "command_type.h"
 #include "object_type.h"
 
+uint ScaleObjectAmount(uint generate_amount, bool by_water, uint num_water_tiles);
+
 CommandCost CmdBuildObject(DoCommandFlags flags, TileIndex tile, ObjectType type, uint8_t view);
 CommandCost CmdBuildObjectArea(DoCommandFlags flags, TileIndex tile, TileIndex start_tile, ObjectType type, uint8_t view, bool diagonal);
 

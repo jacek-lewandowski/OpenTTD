@@ -16,6 +16,7 @@
 #include "depot_base.h"
 #include "town.h"
 #include "tunnelbridge_map.h"
+#include "underground/underground_map.h"
 
 #include "safeguards.h"
 
@@ -209,6 +210,8 @@ void ConvertRailTypes()
 	}
 
 	if (!needs_conversion) return;
+
+	ConvertUndergroundRailTypes(railtype_conversion_map);
 
 	for (const auto t : Map::Iterate()) {
 		switch (GetTileType(t)) {

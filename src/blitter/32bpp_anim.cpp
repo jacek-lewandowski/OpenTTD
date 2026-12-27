@@ -100,6 +100,30 @@ inline void Blitter_32bppAnim::Draw(const Blitter::BlitterParams *bp, ZoomLevel 
 			switch (mode) {
 				case BlitterMode::ColourRemap:
 					if (src_px->a == 255) {
+						/* Four at once while they are alike; the loop below draws what is left of the run. */
+						for (; n >= 4; n -= 4, anim += 4, dst += 4, src_px += 4, src_n += 4) {
+							std::array<uint8_t, 4> r;
+							const FourPixelRemap four = RemapFourPixels(src_n, remap, r);
+							if (four == FourPixelRemap::NoneDrawn) {
+								for (uint i = 0; i < 4; i++) anim[i] = src_n[i] & 0xFF00;
+								continue;
+							}
+
+							/* Other brightnesses need a colour computed for each pixel. */
+							if (four != FourPixelRemap::AllDrawn ||
+									GB(src_n[0] & src_n[1] & src_n[2] & src_n[3], 8, 8) != DEFAULT_BRIGHTNESS ||
+									GB(src_n[0] | src_n[1] | src_n[2] | src_n[3], 8, 8) != DEFAULT_BRIGHTNESS) break;
+
+							const uint16_t values[4] = {
+								static_cast<uint16_t>(r[0] | DEFAULT_BRIGHTNESS << 8), static_cast<uint16_t>(r[1] | DEFAULT_BRIGHTNESS << 8),
+								static_cast<uint16_t>(r[2] | DEFAULT_BRIGHTNESS << 8), static_cast<uint16_t>(r[3] | DEFAULT_BRIGHTNESS << 8)};
+							const Colour colours[4] = {this->LookupColourInPalette(r[0]), this->LookupColourInPalette(r[1]),
+									this->LookupColourInPalette(r[2]), this->LookupColourInPalette(r[3])};
+							std::copy_n(values, 4, anim);
+							std::copy_n(colours, 4, dst);
+						}
+						if (n == 0) break;
+
 						do {
 							uint m = *src_n;
 							/* In case the m-channel is zero, do not remap this pixel in any way */
@@ -227,6 +251,15 @@ inline void Blitter_32bppAnim::Draw(const Blitter::BlitterParams *bp, ZoomLevel 
 
 				default:
 					if (src_px->a == 255) {
+						/* Four at once while none of them is a colour of the palette animation. */
+						for (; n >= 4; n -= 4, anim += 4, dst += 4, src_px += 4, src_n += 4) {
+							if (GB(src_n[0], 0, 8) >= PALETTE_ANIM_START || GB(src_n[1], 0, 8) >= PALETTE_ANIM_START ||
+									GB(src_n[2], 0, 8) >= PALETTE_ANIM_START || GB(src_n[3], 0, 8) >= PALETTE_ANIM_START) break;
+							std::copy_n(src_n, 4, anim);
+							std::copy_n(src_px, 4, dst);
+						}
+						if (n == 0) break;
+
 						do {
 							/* Compiler assumes pointer aliasing, can't optimise this on its own */
 							uint m = GB(*src_n, 0, 8);

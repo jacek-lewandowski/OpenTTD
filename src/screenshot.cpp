@@ -11,6 +11,7 @@
 #include "core/backup_type.hpp"
 #include "fileio_func.h"
 #include "viewport_func.h"
+#include "underground/underground_view.h"
 #include "gfx_func.h"
 #include "screenshot.h"
 #include "screenshot_gui.h"
@@ -207,6 +208,7 @@ static Viewport SetupScreenshotViewport(ScreenshotType t, uint32_t width = 0, ui
 			assert(width == 0 && height == 0);
 
 			Window *w = GetMainWindow();
+			CopyViewportLevel(*w->viewport, vp);
 			vp.virtual_left   = w->viewport->virtual_left;
 			vp.virtual_top    = w->viewport->virtual_top;
 			vp.virtual_width  = w->viewport->virtual_width;
@@ -251,6 +253,7 @@ static Viewport SetupScreenshotViewport(ScreenshotType t, uint32_t width = 0, ui
 			vp.zoom = (t == SC_ZOOMEDIN) ? _settings_client.gui.zoom_min : ZoomLevel::Viewport;
 
 			Window *w = GetMainWindow();
+			CopyViewportLevel(*w->viewport, vp);
 			vp.virtual_left   = w->viewport->virtual_left;
 			vp.virtual_top    = w->viewport->virtual_top;
 

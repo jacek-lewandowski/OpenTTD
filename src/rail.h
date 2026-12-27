@@ -540,4 +540,38 @@ RailType AllocateRailType(RailTypeLabel label);
 extern std::vector<RailType> _sorted_railtypes;
 extern RailTypes _railtypes_hidden_mask;
 
+/** The offset of a signal picture in the sprite sheet, by the way the signal faces. */
+enum SignalOffsets : uint8_t {
+	SIGNAL_TO_SOUTHWEST,
+	SIGNAL_TO_NORTHEAST,
+	SIGNAL_TO_SOUTHEAST,
+	SIGNAL_TO_NORTHWEST,
+	SIGNAL_TO_EAST,
+	SIGNAL_TO_WEST,
+	SIGNAL_TO_SOUTH,
+	SIGNAL_TO_NORTH,
+};
+
+/** A place on a tile where a signal can stand. */
+struct SignalPlace {
+	Track track;
+	uint8_t signalbit; ///< Which of the four signal bits of surface rail it shows.
+	SignalOffsets image;
+	uint8_t pos; ///< Index into the positions on the tile.
+};
+
+/** All places, in the order they are drawn. */
+inline constexpr std::array<SignalPlace, 12> SIGNAL_PLACES{{
+	{Track::Left, 2, SIGNAL_TO_NORTH, 0}, {Track::Left, 3, SIGNAL_TO_SOUTH, 1},
+	{Track::Right, 0, SIGNAL_TO_NORTH, 2}, {Track::Right, 1, SIGNAL_TO_SOUTH, 3},
+	{Track::Upper, 3, SIGNAL_TO_WEST, 4}, {Track::Upper, 2, SIGNAL_TO_EAST, 5},
+	{Track::Lower, 1, SIGNAL_TO_WEST, 6}, {Track::Lower, 0, SIGNAL_TO_EAST, 7},
+	{Track::X, 3, SIGNAL_TO_SOUTHWEST, 8}, {Track::X, 2, SIGNAL_TO_NORTHEAST, 9},
+	{Track::Y, 3, SIGNAL_TO_SOUTHEAST, 10}, {Track::Y, 2, SIGNAL_TO_NORTHWEST, 11},
+}};
+
+struct RailTypeInfo;
+void DrawSignal(TileIndex tile, const RailTypeInfo *rti, const SignalPlace &place, SignalType type, SignalVariant variant, SignalState condition, std::optional<int> underground_z);
+StringID GetSignalDescription(SignalType primary, SignalType secondary);
+
 #endif /* RAIL_H */

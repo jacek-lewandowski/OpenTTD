@@ -20,6 +20,7 @@
 #include "newgrf_config.h"
 #include "track_type.h"
 #include "livery.h"
+#include "underground/underground_type.h"
 
 /**
  * Special values for Vehicle::spritenum and (Aircraft|Rail|Road|Ship)VehicleInfo::image_index
@@ -47,7 +48,7 @@ template <VehicleType T>
 bool IsValidImageIndex(uint8_t image_index);
 
 /**
- * Iterate over all vehicles on a tile.
+ * Iterate over all vehicles on a tile of one level.
  * @warning The order is non-deterministic. You have to make sure, that your processing is not order dependant.
  */
 class VehiclesOnTile {
@@ -63,7 +64,7 @@ public:
 		using pointer = void;
 		using reference = void;
 
-		explicit Iterator(TileIndex tile);
+		explicit Iterator(MapLocation location);
 
 		bool operator==(const Iterator &rhs) const { return this->current == rhs.current; }
 		bool operator==(const std::default_sentinel_t &) const { return this->current == nullptr; }
@@ -84,14 +85,14 @@ public:
 			return result;
 		}
 	private:
-		TileIndex tile;
+		MapLocation location;
 		Vehicle *current;
 
 		void Increment();
 		void SkipFalseMatches();
 	};
 
-	explicit VehiclesOnTile(TileIndex tile) : start(tile) {}
+	explicit VehiclesOnTile(MapLocation location) : start(location) {}
 	Iterator begin() const { return this->start; }
 	std::default_sentinel_t end() const { return std::default_sentinel_t(); }
 private:
@@ -101,21 +102,21 @@ private:
 /**
  * Loop over vehicles on a tile, and check whether a predicate is true for any of them.
  * The predicate must have the signature: bool Predicate(const Vehicle *);
- * @param tile The tile to search on.
+ * @param location The tile and level to search on.
  * @param predicate The filter to apply to find vehicles.
  * @return \c true iff a suitable vehicle has been found within the given distance.
  */
 template <class UnaryPred>
-bool HasVehicleOnTile(TileIndex tile, UnaryPred &&predicate)
+bool HasVehicleOnTile(MapLocation location, UnaryPred &&predicate)
 {
-	for (const auto *v : VehiclesOnTile(tile)) {
+	for (const auto *v : VehiclesOnTile(location)) {
 		if (predicate(v)) return true;
 	}
 	return false;
 }
 
 /**
- * Iterate over all vehicles near a given world coordinate.
+ * Iterate over all vehicles of one level near a given world coordinate.
  * @warning This only works for vehicles with proper Vehicle::Tile, so only ground vehicles outside wormholes.
  * @warning The order is non-deterministic. You have to make sure, that your processing is not order dependant.
  */
@@ -132,7 +133,7 @@ public:
 		using pointer = void;
 		using reference = void;
 
-		explicit Iterator(int32_t x, int32_t y, uint max_dist);
+		explicit Iterator(MapLevel level, int32_t x, int32_t y, uint max_dist);
 
 		bool operator==(const Iterator &rhs) const { return this->current_veh == rhs.current_veh; }
 		bool operator==(const std::default_sentinel_t &) const { return this->current_veh == nullptr; }
@@ -153,6 +154,7 @@ public:
 			return result;
 		}
 	private:
+		MapLevel level;
 		Rect pos_rect;
 		uint hxmin, hxmax, hymin, hymax;
 		uint hx, hy;
@@ -163,7 +165,7 @@ public:
 		void SkipFalseMatches();
 	};
 
-	explicit VehiclesNearTileXY(int32_t x, int32_t y, uint max_dist) : start(x, y, max_dist) {}
+	explicit VehiclesNearTileXY(MapLevel level, int32_t x, int32_t y, uint max_dist) : start(level, x, y, max_dist) {}
 	Iterator begin() const { return this->start; }
 	std::default_sentinel_t end() const { return std::default_sentinel_t(); }
 private:
@@ -173,6 +175,7 @@ private:
 /**
  * Loop over vehicles near a given world coordinate, and check whether a predicate is true for any of them.
  * The predicate must have the signature: bool Predicate(const Vehicle *);
+ * @param level The level to search on.
  * @param x The world X-coordinate.
  * @param y The world Y-coordinate.
  * @param max_dist The maximum distance to consider.
@@ -181,9 +184,9 @@ private:
  * @warning This only works for vehicles with proper Vehicle::Tile, so only ground vehicles outside wormholes.
  */
 template <class UnaryPred>
-bool HasVehicleNearTileXY(int32_t x, int32_t y, uint max_dist, UnaryPred &&predicate)
+bool HasVehicleNearTileXY(MapLevel level, int32_t x, int32_t y, uint max_dist, UnaryPred &&predicate)
 {
-	for (const auto *v : VehiclesNearTileXY(x, y, max_dist)) {
+	for (const auto *v : VehiclesNearTileXY(level, x, y, max_dist)) {
 		if (predicate(v)) return true;
 	}
 	return false;
@@ -201,7 +204,7 @@ void ResetVehicleColourMap();
 
 uint8_t GetBestFittingSubType(Vehicle *v_from, Vehicle *v_for, CargoType dest_cargo_type);
 
-void ViewportAddVehicles(DrawPixelInfo *dpi);
+void ViewportAddVehicles(DrawPixelInfo *dpi, MapLevel level);
 
 void ShowNewGrfVehicleError(EngineID engine, StringID part1, StringID part2, GRFBug bug_type, bool critical);
 CommandCost TunnelBridgeIsFree(TileIndex tile, TileIndex endtile, const Vehicle *ignore = nullptr);
@@ -312,8 +315,8 @@ inline StringID GetCmdSendToDepotMsg(const BaseVehicle *v)
 	return GetCmdSendToDepotMsg(v->type);
 }
 
-CommandCost EnsureNoVehicleOnGround(TileIndex tile);
-CommandCost EnsureNoTrainOnTrackBits(TileIndex tile, TrackBits track_bits);
+CommandCost EnsureNoVehicleOnGround(MapLocation location);
+CommandCost EnsureNoTrainOnTrackBits(MapLocation location, TrackBits track_bits);
 
 bool CanVehicleUseStation(EngineID engine_type, const struct Station *st);
 bool CanVehicleUseStation(const Vehicle *v, const struct Station *st);

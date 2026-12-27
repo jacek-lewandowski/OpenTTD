@@ -42,6 +42,8 @@
 
 #include "table/strings.h"
 
+#include "underground/underground_view.h"
+
 #include "safeguards.h"
 
 static const uint MIN_NEWS_AMOUNT = 30; ///< preferred minimum amount of news messages.
@@ -99,6 +101,13 @@ static TileIndex GetReferenceTile(const NewsReference &reference)
 	};
 
 	return std::visit(visitor{}, reference);
+}
+
+/** The level on which to show the place a reference of a news item leads to. */
+static MapLevel GetReferenceLevel(const NewsReference &reference, MapLevel tile_level)
+{
+	if (const StationID *station = std::get_if<StationID>(&reference)) return GetThingLevel(Station::Get(*station));
+	return tile_level;
 }
 
 /** Normal news items. */
@@ -409,6 +418,7 @@ struct NewsWindow : Window {
 				nvp->InitializeViewport(this, std::get<VehicleID>(ni->ref1), ScaleZoomGUI(ZoomLevel::News));
 			} else {
 				nvp->InitializeViewport(this, GetReferenceTile(ni->ref1), ScaleZoomGUI(ZoomLevel::News));
+				SetViewportLevel(this, GetReferenceLevel(ni->ref1, ni->level));
 			}
 			if (this->ni->flags.Test(NewsFlag::NoTransparency)) nvp->disp_flags.Set(NWidgetDisplayFlag::NoTransparency);
 			if (!this->ni->flags.Test(NewsFlag::InColour)) {
@@ -594,16 +604,16 @@ struct NewsWindow : Window {
 			default:
 				if (std::holds_alternative<VehicleID>(ni->ref1)) {
 					const Vehicle *v = Vehicle::Get(std::get<VehicleID>(this->ni->ref1))->GetMovingFront();
-					ScrollMainWindowTo(v->x_pos, v->y_pos, v->z_pos);
+					ScrollMainWindowToThing(v);
 				} else {
 					TileIndex tile1 = GetReferenceTile(this->ni->ref1);
 					TileIndex tile2 = GetReferenceTile(this->ni->ref2);
 					if (IsCtrlPressed()) {
-						if (tile1 != INVALID_TILE) ShowExtraViewportWindow(tile1);
-						if (tile2 != INVALID_TILE) ShowExtraViewportWindow(tile2);
+						if (tile1 != INVALID_TILE) ShowExtraViewportWindow(tile1, GetReferenceLevel(this->ni->ref1, this->ni->level));
+						if (tile2 != INVALID_TILE) ShowExtraViewportWindow(tile2, GetReferenceLevel(this->ni->ref2, MapLevel::Surface));
 					} else {
-						if ((tile1 == INVALID_TILE || !ScrollMainWindowToTile(tile1)) && tile2 != INVALID_TILE) {
-							ScrollMainWindowToTile(tile2);
+						if ((tile1 == INVALID_TILE || !ScrollMainWindowToThing(MapLocation{GetReferenceLevel(this->ni->ref1, this->ni->level), tile1})) && tile2 != INVALID_TILE) {
+							ScrollMainWindowToThing(MapLocation{GetReferenceLevel(this->ni->ref2, MapLevel::Surface), tile2});
 						}
 					}
 				}
@@ -916,12 +926,13 @@ std::string NewsItem::GetStatusText() const
  *
  * @see NewsSubtype
  */
-void AddNewsItem(EncodedString &&headline, NewsType type, NewsStyle style, NewsFlags flags, NewsReference ref1, NewsReference ref2, std::unique_ptr<NewsAllocatedData> &&data, AdviceType advice_type)
+void AddNewsItem(EncodedString &&headline, NewsType type, NewsStyle style, NewsFlags flags, NewsReference ref1, NewsReference ref2, std::unique_ptr<NewsAllocatedData> &&data, AdviceType advice_type, MapLevel level)
 {
 	if (_game_mode == GameMode::Menu) return;
 
 	/* Create new news item node */
 	_news.emplace_front(std::move(headline), type, style, flags, ref1, ref2, std::move(data), advice_type);
+	_news.front().level = level;
 
 	/* Keep the number of stored news items to a manageable number */
 	if (std::size(_news) > MAX_NEWS_AMOUNT) {

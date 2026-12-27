@@ -1008,6 +1008,10 @@ void NetworkOnGameStart()
 void NetworkReboot()
 {
 	if (_network_server) {
+		/* A client asks to join again a few ticks after it reads the notice, and must then find the
+		 * server of the next game. So nothing as slow as stopping a save may follow the notice. */
+		ServerNetworkGameSocketHandler::StopMapTransfers();
+
 		for (NetworkClientSocket *cs : NetworkClientSocket::Iterate()) {
 			cs->SendNewGame();
 			cs->SendPackets();
@@ -1117,6 +1121,7 @@ void NetworkBackgroundLoop()
 	NetworkHTTPSocketHandler::HTTPReceive();
 	QueryNetworkGameSocketHandler::SendReceive();
 	NetworkGameSocketHandler::ProcessDeferredDeletions();
+	NetworkServerServiceClosingConnections();
 
 	NetworkBackgroundUDPLoop();
 }
@@ -1300,9 +1305,7 @@ void NetworkGameLoop()
 		/* Make sure we are at the frame were the server is (quick-frames) */
 		if (_frame_counter_server > _frame_counter) {
 			/* Run a number of frames; when things go bad, get out. */
-			while (_frame_counter_server > _frame_counter) {
-				if (!ClientNetworkGameSocketHandler::GameLoop()) return;
-			}
+			if (!ClientNetworkGameSocketHandler::CatchUp()) return;
 		} else {
 			/* Else, keep on going till _frame_counter_max */
 			if (_frame_counter_max > _frame_counter) {
@@ -1337,6 +1340,7 @@ void NetworkStartUp()
 void NetworkShutDown()
 {
 	NetworkDisconnect();
+	NetworkServerFinishClosingConnections();
 	NetworkHTTPUninitialize();
 	NetworkUDPClose();
 

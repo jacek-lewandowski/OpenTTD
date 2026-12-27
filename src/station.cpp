@@ -27,6 +27,7 @@
 #include "core/random_func.hpp"
 #include "linkgraph/linkgraph.h"
 #include "linkgraph/linkgraphschedule.h"
+#include "underground/rail_location.h"
 
 #include "table/strings.h"
 
@@ -249,6 +250,13 @@ void Station::AddFacility(StationFacility new_facility_bit, TileIndex facil_xy)
  */
 void Station::MarkTilesDirty(bool cargo_change) const
 {
+	/* Platforms underground have the standard pictures, which waiting cargo does not change. */
+	if (!cargo_change) {
+		for (TileIndex tile : this->underground_platforms) {
+			if (GetRailStationAt({MapLevel::Underground, tile}) == this->index) MarkTileDirtyByTile(tile);
+		}
+	}
+
 	if (this->train_station.IsEmpty()) return;
 
 	/* cargo_change is set if we're refreshing the tiles due to cargo moving
@@ -350,11 +358,11 @@ uint Station::GetCatchmentRadius() const
 	if (_settings_game.station.modified_catchment) {
 		if (this->bus_stops != nullptr) ret = std::max<uint>(ret, CA_BUS);
 		if (this->truck_stops != nullptr) ret = std::max<uint>(ret, CA_TRUCK);
-		if (!this->train_station.IsEmpty()) ret = std::max<uint>(ret, CA_TRAIN);
+		if (this->HasRailPart()) ret = std::max<uint>(ret, CA_TRAIN);
 		if (!this->ship_station.IsEmpty()) ret = std::max<uint>(ret, CA_DOCK);
 		if (!this->airport.IsEmpty()) ret = std::max<uint>(ret, this->airport.GetSpec()->catchment);
 	} else {
-		if (this->bus_stops != nullptr || this->truck_stops != nullptr || !this->train_station.IsEmpty() || !this->ship_station.IsEmpty() || !this->airport.IsEmpty()) {
+		if (this->bus_stops != nullptr || this->truck_stops != nullptr || this->HasRailPart() || !this->ship_station.IsEmpty() || !this->airport.IsEmpty()) {
 			ret = CA_UNMODIFIED;
 		}
 	}
@@ -484,6 +492,13 @@ void Station::RecomputeCatchment(bool no_clear_nearby_lists)
 		/* This tile sub-loop doesn't need to test any tiles, they are simply added to the catchment set. */
 		TileArea ta2 = TileArea(tile, 1, 1).Expand(r);
 		for (TileIndex tile2 : ta2) this->catchment_tiles.Add(tile2);
+	}
+
+	/* A platform underground covers what a platform directly above it would. */
+	const uint underground_radius = _settings_game.station.modified_catchment ? CA_TRAIN : CA_UNMODIFIED;
+	for (TileIndex tile : this->underground_platforms) {
+		if (GetRailStationAt({MapLevel::Underground, tile}) != this->index) continue;
+		for (TileIndex tile2 : TileArea(tile, 1, 1).Expand(underground_radius)) this->catchment_tiles.Add(tile2);
 	}
 
 	/* Search catchment tiles for towns and industries */

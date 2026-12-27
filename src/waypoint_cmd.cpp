@@ -35,6 +35,7 @@
 #include "landscape_cmd.h"
 #include "station_layout_type.h"
 
+#include "underground/ramp_mouth_map.h"
 #include "table/strings.h"
 
 #include "safeguards.h"
@@ -44,10 +45,13 @@
  */
 void Waypoint::UpdateVirtCoord()
 {
-	Point pt = RemapCoords2(TileX(this->xy) * TILE_SIZE, TileY(this->xy) * TILE_SIZE);
+	const int x = TileX(this->xy) * TILE_SIZE;
+	const int y = TileY(this->xy) * TILE_SIZE;
+	const int z = GetSlopePixelZ(x, y, false);
+	Point pt = RemapCoords(x, y, z);
 	if (this->sign.kdtree_valid) _viewport_sign_kdtree.Remove(ViewportSignKdtreeItem::MakeWaypoint(this->index));
 
-	this->sign.UpdatePosition(pt.x, pt.y - 32 * ZOOM_BASE, GetString(STR_WAYPOINT_NAME, this->index));
+	this->sign.UpdatePosition(pt.x, pt.y - 32 * ZOOM_BASE, z, GetString(STR_WAYPOINT_NAME, this->index));
 
 	_viewport_sign_kdtree.Insert(ViewportSignKdtreeItem::MakeWaypoint(this->index));
 
@@ -164,11 +168,12 @@ static CommandCost IsValidTileForWaypoint(TileIndex tile, Axis axis, StationID *
 		}
 	}
 
+	if (IsRampMouthTile(tile)) return CommandCost(STR_ERROR_MUST_REMOVE_RAMP_FIRST);
 	if (GetAxisForNewRailWaypoint(tile) != axis) return CommandCost(STR_ERROR_NO_SUITABLE_RAILROAD_TRACK);
 
 	Owner owner = GetTileOwner(tile);
 	CommandCost ret = CheckOwnership(owner);
-	if (ret.Succeeded()) ret = EnsureNoVehicleOnGround(tile);
+	if (ret.Succeeded()) ret = EnsureNoVehicleOnGround(OnSurface(tile));
 	if (ret.Failed()) return ret;
 
 	Slope tileh = GetTileSlope(tile);
@@ -565,7 +570,7 @@ CommandCost RemoveBuoy(TileIndex tile, DoCommandFlags flags)
 	if (HasStationInUse(wp->index, false, _current_company)) return CommandCost(STR_ERROR_BUOY_IS_IN_USE);
 	/* remove the buoy if there is a ship on tile when company goes bankrupt... */
 	if (!flags.Test(DoCommandFlag::Bankrupt)) {
-		CommandCost ret = EnsureNoVehicleOnGround(tile);
+		CommandCost ret = EnsureNoVehicleOnGround(OnSurface(tile));
 		if (ret.Failed()) return ret;
 	}
 

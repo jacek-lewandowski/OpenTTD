@@ -140,6 +140,8 @@ static const CmdStruct _cmd_structs[] = {
 	{"BUS",               EmitSingleChar, SCC_BUS,                0, std::nullopt, {CmdFlag::DontCount}},
 	{"PLANE",             EmitSingleChar, SCC_PLANE,              0, std::nullopt, {CmdFlag::DontCount}},
 	{"SHIP",              EmitSingleChar, SCC_SHIP,               0, std::nullopt, {CmdFlag::DontCount}},
+	{"SIGN_UNDERGROUND",  EmitSingleChar, SCC_SIGN_UNDERGROUND,   0, std::nullopt, {CmdFlag::DontCount}},
+	{"SIGN_SURFACE",      EmitSingleChar, SCC_SIGN_SURFACE,       0, std::nullopt, {CmdFlag::DontCount}},
 	{"NBSP",              EmitSingleChar, 0xA0,                   0, std::nullopt, {CmdFlag::DontCount}},
 	{"COPYRIGHT",         EmitSingleChar, 0xA9,                   0, std::nullopt, {CmdFlag::DontCount}},
 	{"DOWN_ARROW",        EmitSingleChar, SCC_DOWN_ARROW,         0, std::nullopt, {CmdFlag::DontCount}},

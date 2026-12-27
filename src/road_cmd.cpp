@@ -44,6 +44,9 @@
 #include "landscape_cmd.h"
 #include "rail_cmd.h"
 
+#include "underground/ramp_mouth_map.h"
+#include "underground/underground_ramp.h"
+
 #include "table/strings.h"
 #include "table/roadtypes.h"
 
@@ -320,13 +323,16 @@ static CommandCost RemoveRoad(TileIndex tile, DoCommandFlags flags, RoadBits pie
 {
 	assert(pieces.Any());
 
+	/* A mouth keeps its road in the ramp below; the remove tool takes it off the whole ramp. */
+	if (IsRampMouthTile(tile)) return RemoveRampRoad(tile, flags, rtt, pieces);
+
 	RoadType existing_rt = MayHaveRoad(tile) ? GetRoadType(tile, rtt) : INVALID_ROADTYPE;
 	/* The tile doesn't have the given road type */
 	if (existing_rt == INVALID_ROADTYPE) return CommandCost((rtt == RoadTramType::Tram) ? STR_ERROR_THERE_IS_NO_TRAMWAY : STR_ERROR_THERE_IS_NO_ROAD);
 
 	switch (GetTileType(tile)) {
 		case TileType::Road: {
-			CommandCost ret = EnsureNoVehicleOnGround(tile);
+			CommandCost ret = EnsureNoVehicleOnGround(OnSurface(tile));
 			if (ret.Failed()) return ret;
 			break;
 		}
@@ -334,7 +340,7 @@ static CommandCost RemoveRoad(TileIndex tile, DoCommandFlags flags, RoadBits pie
 		case TileType::Station: {
 			if (!IsDriveThroughStopTile(tile)) return CMD_ERROR;
 
-			CommandCost ret = EnsureNoVehicleOnGround(tile);
+			CommandCost ret = EnsureNoVehicleOnGround(OnSurface(tile));
 			if (ret.Failed()) return ret;
 			break;
 		}
@@ -665,7 +671,7 @@ CommandCost CmdBuildRoad(DoCommandFlags flags, TileIndex tile, RoadBits pieces, 
 							 * vehicles. As such, only when less is disallowed,
 							 * i.e. bits are removed, we skip the vehicle check. */
 							if (dis_existing.Count() <= dis_new.Count()) {
-								CommandCost ret = EnsureNoVehicleOnGround(tile);
+								CommandCost ret = EnsureNoVehicleOnGround(OnSurface(tile));
 								if (ret.Failed()) return ret;
 							}
 
@@ -750,7 +756,7 @@ CommandCost CmdBuildRoad(DoCommandFlags flags, TileIndex tile, RoadBits pieces, 
 				default: goto do_clear;
 			}
 
-			CommandCost ret = EnsureNoVehicleOnGround(tile);
+			CommandCost ret = EnsureNoVehicleOnGround(OnSurface(tile));
 			if (ret.Failed()) return ret;
 
 			if (flags.Test(DoCommandFlag::Execute)) {
@@ -801,6 +807,11 @@ CommandCost CmdBuildRoad(DoCommandFlags flags, TileIndex tile, RoadBits pieces, 
 			break;
 		}
 
+		case TileType::RampMouth:
+			/* As on a tunnel mouth, a company adds the second of road and tram by the half that faces out. */
+			if (!Company::IsValidID(company) || toggle_drd.Any() || pieces != DiagDirToRoadBits(ReverseDiagDir(GetRampMouthDirection(tile)))) goto do_clear;
+			return AddRoadToRamp(tile, flags, rt);
+
 		default: {
 do_clear:;
 			need_to_clear = true;
@@ -843,7 +854,7 @@ do_clear:;
 			}
 		}
 
-		CommandCost ret = EnsureNoVehicleOnGround(tile);
+		CommandCost ret = EnsureNoVehicleOnGround(OnSurface(tile));
 		if (ret.Failed()) return ret;
 
 		if (IsNormalRoadTile(tile)) {
@@ -941,10 +952,10 @@ do_clear:;
 static bool CanConnectToRoad(TileIndex tile, RoadType rt, DiagDirection dir)
 {
 	tile += TileOffsByDiagDir(dir);
-	if (!IsValidTile(tile) || !MayHaveRoad(tile)) return false;
+	if (!IsValidTile(tile) || (!MayHaveRoad(tile) && !IsRampMouthTile(tile))) return false;
 
 	RoadTramType rtt = GetRoadTramType(rt);
-	RoadType existing = GetRoadType(tile, rtt);
+	RoadType existing = IsRampMouthTile(tile) ? GetRampRoadType(tile, rtt) : GetRoadType(tile, rtt);
 	if (existing == INVALID_ROADTYPE) return false;
 	if (!HasPowerOnRoad(existing, rt) && !HasPowerOnRoad(rt, existing)) return false;
 
@@ -1141,6 +1152,8 @@ CommandCost CmdBuildRoadDepot(DoCommandFlags flags, TileIndex tile, RoadType rt,
 
 	CommandCost cost(ExpensesType::Construction);
 
+	if (IsRampMouthTile(tile)) return CommandCost(STR_ERROR_MUST_REMOVE_RAMP_FIRST);
+
 	Slope tileh = GetTileSlope(tile);
 	if (tileh != SLOPE_FLAT) {
 		if (!_settings_game.construction.build_on_slopes) return CommandCost(STR_ERROR_FLAT_LAND_REQUIRED);
@@ -1157,7 +1170,7 @@ CommandCost CmdBuildRoadDepot(DoCommandFlags flags, TileIndex tile, RoadType rt,
 
 		if (dir == GetRoadDepotDirection(tile)) return CommandCost();
 
-		ret = EnsureNoVehicleOnGround(tile);
+		ret = EnsureNoVehicleOnGround(OnSurface(tile));
 		if (ret.Failed()) return ret;
 
 		rotate_existing_depot = true;
@@ -1201,7 +1214,7 @@ static CommandCost RemoveRoadDepot(TileIndex tile, DoCommandFlags flags)
 		if (ret.Failed()) return ret;
 	}
 
-	CommandCost ret = EnsureNoVehicleOnGround(tile);
+	CommandCost ret = EnsureNoVehicleOnGround(OnSurface(tile));
 	if (ret.Failed()) return ret;
 
 	if (flags.Test(DoCommandFlag::Execute)) {
@@ -1326,7 +1339,7 @@ static constexpr NonSteepSlopeIndexArray<uint8_t> _road_sloped_sprites = {
  * @param bits Roadbits
  * @return Offset for the sprite within the spritegroup.
  */
-static uint GetRoadSpriteOffset(Slope slope, RoadBits bits)
+uint GetRoadSpriteOffset(Slope slope, RoadBits bits)
 {
 	if (slope != SLOPE_FLAT) {
 		switch (slope) {
@@ -1385,9 +1398,10 @@ void DrawRoadTypeCatenary(const TileInfo *ti, RoadType rt, RoadBits rb)
 		for (DiagDirection dir : EnumRange(DiagDirection::End)) {
 			if (rb.Any(DiagDirToRoadBits(dir))) {
 				TileIndex neighbour = TileAddByDiagDir(ti->tile, dir);
-				if (MayHaveRoad(neighbour)) {
-					RoadType rt_road = GetRoadTypeRoad(neighbour);
-					RoadType rt_tram = GetRoadTypeTram(neighbour);
+				if (MayHaveRoad(neighbour) || IsRampMouthTile(neighbour)) {
+					const bool mouth = IsRampMouthTile(neighbour);
+					RoadType rt_road = mouth ? GetRampRoadType(neighbour, RoadTramType::Road) : GetRoadTypeRoad(neighbour);
+					RoadType rt_tram = mouth ? GetRampRoadType(neighbour, RoadTramType::Tram) : GetRoadTypeTram(neighbour);
 
 					if ((rt_road != INVALID_ROADTYPE && HasRoadCatenary(rt_road)) ||
 							(rt_tram != INVALID_ROADTYPE && HasRoadCatenary(rt_tram))) {
@@ -1399,6 +1413,18 @@ void DrawRoadTypeCatenary(const TileInfo *ti, RoadType rt, RoadBits rb)
 		if (rb_new.Count() >= 2) rb = rb_new;
 	}
 
+	DrawRoadCatenarySprites(ti, rt, rb, GetRoadOwner(ti->tile, GetRoadTramType(rt)));
+}
+
+/**
+ * Draws the poles and wires of a road type, without asking the map what stands around.
+ * @param ti Where to draw; the tile is only asked by the add-on's sprites, and may be INVALID_TILE.
+ * @param rt Road type of the wires.
+ * @param rb The road bits to draw them over.
+ * @param owner Whose colour the poles have.
+ */
+void DrawRoadCatenarySprites(const TileInfo *ti, RoadType rt, RoadBits rb, Owner owner)
+{
 	const RoadTypeInfo *rti = GetRoadTypeInfo(rt);
 	SpriteID front = GetCustomRoadSprite(rti, ti->tile, RoadSpriteType::CatenaryFront);
 	SpriteID back = GetCustomRoadSprite(rti, ti->tile, RoadSpriteType::CatenaryRear);
@@ -1416,7 +1442,6 @@ void DrawRoadTypeCatenary(const TileInfo *ti, RoadType rt, RoadBits rb)
 
 	/* Catenary uses 1st company colour to help identify owner.
 	 * For tiles with OWNER_TOWN or OWNER_NONE, recolour CC to grey as a neutral colour. */
-	Owner owner = GetRoadOwner(ti->tile, GetRoadTramType(rt));
 	PaletteID pal = (owner == OWNER_NONE || owner == OWNER_TOWN ? GetColourPalette(Colours::Grey) : GetCompanyPalette(owner));
 	uint8_t z_wires = (ti->tileh == SLOPE_FLAT ? 0 : TILE_HEIGHT) + BB_HEIGHT_UNDER_BRIDGE;
 	if (back != 0) {
@@ -2054,7 +2079,7 @@ static void TileLoop_Road(TileIndex tile)
 			if (t->road_build_months != 0 &&
 					(DistanceManhattan(t->xy, tile) < 8 || grp != HouseZone::TownEdge) &&
 					IsNormalRoad(tile) && GetAllRoadBits(tile).Count() > 1) {
-				if (std::get<Slope>(GetFoundationSlope(tile)) == SLOPE_FLAT && EnsureNoVehicleOnGround(tile).Succeeded() && Chance16(1, 40)) {
+				if (std::get<Slope>(GetFoundationSlope(tile)) == SLOPE_FLAT && EnsureNoVehicleOnGround(OnSurface(tile)).Succeeded() && Chance16(1, 40)) {
 					StartRoadWorks(tile);
 
 					if (_settings_client.sound.ambient) SndPlayTileFx(SND_21_ROAD_WORKS, tile);
@@ -2495,6 +2520,18 @@ CommandCost CmdConvertRoad(DoCommandFlags flags, TileIndex tile, TileIndex area_
 
 	auto tilearea = CreateOrthoDiagonalArea(area_end, area_start, diagonal);
 	for (TileIndex cur_tile : tilearea) {
+		/* As at a tunnel mouth, converting here converts all of the ramp. */
+		if (IsRampMouthTile(cur_tile)) {
+			CommandCost ret = ConvertRampRoad(cur_tile, flags, to_type);
+			if (ret.Succeeded()) {
+				found_convertible_road = true;
+				cost.AddCost(ret.GetCost());
+			} else if (ret.GetErrorMessage() != STR_ERROR_NO_SUITABLE_ROAD && ret.GetErrorMessage() != STR_ERROR_NO_SUITABLE_TRAMWAY) {
+				error = std::move(ret);
+			}
+			continue;
+		}
+
 		/* Is road present on tile? */
 		if (!MayHaveRoad(cur_tile)) continue;
 
@@ -2545,7 +2582,7 @@ CommandCost CmdConvertRoad(DoCommandFlags flags, TileIndex tile, TileIndex area_
 		 * Tunnels and bridges have special check later */
 		if (tt != TileType::TunnelBridge) {
 			if (!HasPowerOnRoad(from_type, to_type)) {
-				CommandCost ret = EnsureNoVehicleOnGround(cur_tile);
+				CommandCost ret = EnsureNoVehicleOnGround(OnSurface(cur_tile));
 				if (ret.Failed()) {
 					error = std::move(ret);
 					continue;
@@ -2582,7 +2619,7 @@ CommandCost CmdConvertRoad(DoCommandFlags flags, TileIndex tile, TileIndex area_
 				MarkTileDirtyByTile(cur_tile);
 
 				/* update power of train on this tile */
-				for (Vehicle *v : VehiclesOnTile(cur_tile)) {
+				for (Vehicle *v : VehiclesOnTile(OnSurface(cur_tile))) {
 					if (v->type == VehicleType::Road) include(affected_rvs, RoadVehicle::From(v)->First());
 				}
 
@@ -2637,10 +2674,10 @@ CommandCost CmdConvertRoad(DoCommandFlags flags, TileIndex tile, TileIndex area_
 				SetRoadType(cur_tile, rtt, to_type);
 				SetRoadType(endtile, rtt, to_type);
 
-				for (Vehicle *v : VehiclesOnTile(cur_tile)) {
+				for (Vehicle *v : VehiclesOnTile(OnSurface(cur_tile))) {
 					if (v->type == VehicleType::Road) include(affected_rvs, RoadVehicle::From(v)->First());
 				}
-				for (Vehicle *v : VehiclesOnTile(endtile)) {
+				for (Vehicle *v : VehiclesOnTile(OnSurface(endtile))) {
 					if (v->type == VehicleType::Road) include(affected_rvs, RoadVehicle::From(v)->First());
 				}
 

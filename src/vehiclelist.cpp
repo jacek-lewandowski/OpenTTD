@@ -45,7 +45,7 @@ void BuildDepotVehicleList(VehicleType type, TileIndex tile, VehicleList *engine
 	engines->clear();
 	if (wagons != nullptr && wagons != engines) wagons->clear();
 
-	for (Vehicle *v : VehiclesOnTile(tile)) {
+	for (Vehicle *v : VehiclesOnTile(OnSurface(tile))) {
 		if (v->type != type || !v->IsInDepot()) continue;
 
 		if (type == VehicleType::Train) {

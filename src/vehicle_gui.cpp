@@ -2967,8 +2967,7 @@ void CcStartStopVehicle(Commands, const CommandCost &result, VehicleID veh_id, b
 
 	StringID msg = v->vehstatus.Test(VehState::Stopped) ? STR_VEHICLE_COMMAND_STOPPED : STR_VEHICLE_COMMAND_STARTED;
 	const Vehicle *moving_front = v->GetMovingFront();
-	Point pt = RemapCoords(moving_front->x_pos, moving_front->y_pos, moving_front->z_pos);
-	AddTextEffect(GetEncodedString(msg), pt.x, pt.y, Ticks::DAY_TICKS, TextEffectMode::Rising);
+	AddTextEffect(GetEncodedString(msg), moving_front->x_pos, moving_front->y_pos, moving_front->z_pos, Ticks::DAY_TICKS, TextEffectMode::Rising);
 }
 
 /**
@@ -3301,25 +3300,25 @@ public:
 				if (tile == INVALID_TILE) break;
 
 				if (IsCtrlPressed()) {
-					ShowExtraViewportWindow(tile);
+					ShowExtraViewportWindow(tile, GetThingLevel(v->current_order));
 				} else {
-					ScrollMainWindowToTile(tile);
+					ScrollMainWindowToThing(MapLocation{GetThingLevel(v->current_order), tile});
 				}
 				break;
 			}
 
 			case WID_VV_LOCATION: // center main view
 				if (IsCtrlPressed()) {
-					ShowExtraViewportWindow(TileVirtXY(v->x_pos, v->y_pos));
+					ShowExtraViewportWindow(TileVirtXY(v->x_pos, v->y_pos), v->level);
 				} else {
 					const Window *mainwindow = GetMainWindow();
 					if (click_count > 1) {
 						/* main window 'follows' vehicle */
+						ShowThingLevelInMainView(v->GetMovingFront()->level);
 						mainwindow->viewport->follow_vehicle = v->index;
 					} else {
 						if (mainwindow->viewport->follow_vehicle == v->index) mainwindow->viewport->follow_vehicle = VehicleID::Invalid();
-						const Vehicle *moving_front = v->GetMovingFront();
-						ScrollMainWindowTo(moving_front->x_pos, moving_front->y_pos, moving_front->z_pos);
+						ScrollMainWindowToThing(v->GetMovingFront());
 					}
 				}
 				break;

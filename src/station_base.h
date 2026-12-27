@@ -20,6 +20,7 @@
 #include "linkgraph/linkgraph_type.h"
 #include "newgrf_storage.h"
 #include "tilearea_bitmap.h"
+#include "underground/underground_type.h"
 
 static const uint8_t INITIAL_STATION_RATING = 175;
 static const uint8_t MAX_STATION_RATING = 255;
@@ -602,6 +603,7 @@ public:
 	Airport airport{}; ///< Tile area the airport covers
 	TileArea ship_station{}; ///< Tile area the ship 'station' part covers
 	TileArea docking_station{}; ///< Tile area the docking tiles cover
+	TileArea underground_platforms{}; ///< NOSAVE: Tile area of the platforms underground, rebuilt from the pieces after load and at every change.
 
 	IndustryType indtype = IT_INVALID; ///< Industry type to get the name from
 
@@ -638,6 +640,14 @@ public:
 	uint GetPlatformLength(TileIndex tile, DiagDirection dir) const override;
 	uint GetPlatformLength(TileIndex tile) const override;
 	void RecomputeCatchment(bool no_clear_nearby_lists = false);
+
+	/** Whether the station has a platform for trains, on either level. */
+	inline bool HasRailPart() const
+	{
+		return !this->train_station.IsEmpty() || !this->underground_platforms.IsEmpty();
+	}
+
+	MapLevels GetPartLevels() const;
 	static void RecomputeCatchmentForAll();
 
 	uint GetCatchmentRadius() const;
@@ -673,6 +683,8 @@ public:
 
 void RebuildStationKdtree();
 
+void AddUndergroundStationsAround(const TileArea &ta, FlatSet<StationID> &stations);
+
 /**
  * Call a function on all stations that have any part of the requested area within their catchment.
  * @tparam Func The type of function to call
@@ -697,6 +709,7 @@ void ForAllStationsAroundTiles(const TileArea &ta, Func func)
 		if (!IsTileType(tile, TileType::Station)) continue;
 		seen_stations.insert(GetStationIndex(tile));
 	}
+	AddUndergroundStationsAround(ta_ext, seen_stations);
 
 	for (StationID stationid : seen_stations) {
 		Station *st = Station::GetIfValid(stationid);

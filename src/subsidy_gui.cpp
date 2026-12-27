@@ -86,7 +86,7 @@ struct SubsidyListWindow : Window {
 			default: NOT_REACHED();
 		}
 
-		if (IsCtrlPressed() || !ScrollMainWindowToTile(xy)) {
+		if (IsCtrlPressed() || !ScrollMainWindowToThing(xy)) {
 			if (IsCtrlPressed()) ShowExtraViewportWindow(xy);
 
 			/* otherwise determine dst coordinate for subsidy and scroll to it */
@@ -99,7 +99,7 @@ struct SubsidyListWindow : Window {
 			if (IsCtrlPressed()) {
 				ShowExtraViewportWindow(xy);
 			} else {
-				ScrollMainWindowToTile(xy);
+				ScrollMainWindowToThing(xy);
 			}
 		}
 	}

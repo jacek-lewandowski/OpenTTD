@@ -12,6 +12,7 @@
 #include "water_map.h"
 #include "error_func.h"
 #include "pathfinder/water_regions.h"
+#include "underground/underground_map.h"
 
 #include "safeguards.h"
 
@@ -29,20 +30,27 @@
 
 
 /**
+ * Can a map have these dimensions?
+ * @param size_x the width of the map along the NE/SW edge
+ * @param size_y the 'height' of the map along the SE/NW edge
+ * @return \c true iff both are a power of 2 within the limits.
+ */
+/* static */ bool Map::IsValidSize(uint size_x, uint size_y)
+{
+	return IsInsideMM(size_x, MIN_MAP_SIZE, MAX_MAP_SIZE + 1) &&
+			IsInsideMM(size_y, MIN_MAP_SIZE, MAX_MAP_SIZE + 1) &&
+			(size_x & (size_x - 1)) == 0 &&
+			(size_y & (size_y - 1)) == 0;
+}
+
+/**
  * (Re)allocates a map with the given dimension
  * @param size_x the width of the map along the NE/SW edge
  * @param size_y the 'height' of the map along the SE/NW edge
  */
 /* static */ void Map::Allocate(uint size_x, uint size_y)
 {
-	/* Make sure that the map size is within the limits and that
-	 * size of both axes is a power of 2. */
-	if (!IsInsideMM(size_x, MIN_MAP_SIZE, MAX_MAP_SIZE + 1) ||
-			!IsInsideMM(size_y, MIN_MAP_SIZE, MAX_MAP_SIZE + 1) ||
-			(size_x & (size_x - 1)) != 0 ||
-			(size_y & (size_y - 1)) != 0) {
-		FatalError("Invalid map size");
-	}
+	if (!Map::IsValidSize(size_x, size_y)) FatalError("Invalid map size");
 
 	Debug(Facility::Map, Severity::Error, "Allocating map of size {}x{}", size_x, size_y);
 
@@ -57,6 +65,7 @@
 	Tile::extended_tiles = std::make_unique<Tile::TileExtended[]>(Map::size);
 
 	AllocateWaterRegions();
+	ResetUnderground();
 }
 
 /* static */ void Map::CountLandTiles()

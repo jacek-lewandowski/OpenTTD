@@ -586,7 +586,7 @@ static bool RoadVehCheckTrainCrash(RoadVehicle *v)
 
 		if (!IsLevelCrossingTile(tile)) continue;
 
-		if (HasVehicleNearTileXY(v->x_pos, v->y_pos, 4, [&u](const Vehicle *t) {
+		if (HasVehicleNearTileXY(v->level, v->x_pos, v->y_pos, 4, [&u](const Vehicle *t) {
 				return t->type == VehicleType::Train && abs(t->z_pos - u->z_pos) <= 6;
 			})) {
 			RoadVehCrash(v);
@@ -674,14 +674,14 @@ static RoadVehicle *RoadVehFindCloseTo(RoadVehicle *v, int x, int y, Direction d
 	rvf.best_diff = UINT_MAX;
 
 	if (front->state == RVSB_WORMHOLE) {
-		for (Vehicle *u : VehiclesOnTile(v->tile)) {
+		for (Vehicle *u : VehiclesOnTile(v->GetLocation())) {
 			FindClosestBlockingRoadVeh(u, &rvf);
 		}
-		for (Vehicle *u : VehiclesOnTile(GetOtherTunnelBridgeEnd(v->tile))) {
+		for (Vehicle *u : VehiclesOnTile({v->level, GetOtherTunnelBridgeEnd(v->tile)})) {
 			FindClosestBlockingRoadVeh(u, &rvf);
 		}
 	} else {
-		for (Vehicle *u : VehiclesNearTileXY(x, y, 8)) {
+		for (Vehicle *u : VehiclesNearTileXY(v->level, x, y, 8)) {
 			FindClosestBlockingRoadVeh(u, &rvf);
 		}
 	}
@@ -807,7 +807,7 @@ static bool CheckRoadBlockedForOvertaking(OvertakeData *od)
 	if ((trackbits.Any({Track::Upper, Track::Lower, Track::Left, Track::Right}) || ts.signals.Any()) && !IsOneWayRoadTile(next_tile)) return true;
 
 	/* Are there more vehicles on the tile except the two vehicles involved in overtaking */
-	return HasVehicleOnTile(od->tile, [&](const Vehicle *v) {
+	return HasVehicleOnTile({od->v->level, od->tile}, [&](const Vehicle *v) {
 		return v->type == VehicleType::Road && v->First() == v && v != od->u && v != od->v;
 	});
 }

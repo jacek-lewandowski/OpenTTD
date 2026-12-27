@@ -15,6 +15,12 @@
 #include "direction_type.h"
 #include "rail_type.h"
 #include "signal_type.h"
+#include "map_type.h"
+
+/* The way autorail is dragged, shared with underground track. */
+extern const TrackdirIndexArray<TileIndexDiffC> _trackdelta;
+Trackdir GetOtherTrackdir(Trackdir trackdir);
+CommandCost ValidateAutoDrag(Trackdir *trackdir, TileIndex start, TileIndex end);
 
 CommandCost CmdBuildRailroadTrack(DoCommandFlags flags, TileIndex end_tile, TileIndex start_tile, RailType railtype, Track track, bool auto_remove_signals, bool fail_on_obstacle);
 CommandCost CmdRemoveRailroadTrack(DoCommandFlags flags, TileIndex end_tile, TileIndex start_tile, Track track);

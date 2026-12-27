@@ -11,6 +11,7 @@
 #define VIEWPORT_TYPE_H
 
 #include "core/enum_type.hpp"
+#include "underground/underground_type.h"
 #include "zoom_type.h"
 
 class LinkGraphOverlay;
@@ -42,19 +43,38 @@ struct Viewport {
 	int virtual_height;  ///< height << zoom
 
 	ZoomLevel zoom; ///< The zoom level of the viewport.
+	MapLevel level = MapLevel::Surface; ///< The level of the map shown; private to the player, never saved.
 	std::shared_ptr<LinkGraphOverlay> overlay;
+};
+
+/** How wide a sign is in a view of one level. */
+struct ViewportSignWidth {
+	uint16_t normal = 0; ///< The width when not zoomed out (normal font)
+	uint16_t small = 0; ///< The width when zoomed out (small font)
+
+	auto operator<=>(const ViewportSignWidth &) const = default;
+};
+
+/** What a sign shows in a view of one level. */
+struct ViewportSignStrings {
+	std::string_view normal; ///< The string when not zoomed out.
+	std::string_view small; ///< The string when zoomed out. If empty, \c normal is used.
+
+	bool operator==(const ViewportSignStrings &) const = default;
 };
 
 /** Location information about a sign as seen on the viewport */
 struct ViewportSign {
 	int32_t center = 0; ///< The center position of the sign
 	int32_t top = 0; ///< The top of the sign
-	uint16_t width_normal = 0; ///< The width when not zoomed out (normal font)
-	uint16_t width_small = 0; ///< The width when zoomed out (small font)
+	MapLevelArray<ViewportSignWidth> width{}; ///< By the level of the view, which may show another string.
+	int32_t ground_z = 0; ///< Height of the ground @c top was worked out at, which a view of another level takes off again.
 
 	auto operator<=>(const ViewportSign &) const = default;
 
-	void UpdatePosition(int center, int top, std::string_view str, std::string_view str_small = {});
+	void UpdatePosition(int center, int top, int ground_z, std::string_view str, std::string_view str_small = {});
+	void UpdatePosition(int center, int top, int ground_z, const MapLevelArray<ViewportSignStrings> &strings);
+	uint16_t GetMaxWidth() const;
 	void MarkDirty(ZoomLevel maxzoom = ZoomLevel::Max) const;
 };
 
@@ -69,13 +89,27 @@ struct TrackedViewportSign : ViewportSign {
 	 * Note that this function hides the base class function.
 	 * @param center The (preferred) center of the viewport sign.
 	 * @param top The new top of the sign.
+	 * @param ground_z Height of the ground \a top was worked out at.
 	 * @param str The string to show in the sign.
 	 * @param str_small The string to show when zoomed out. If the string is empty then the \a str is used.
 	 */
-	void UpdatePosition(int center, int top, std::string_view str, std::string_view str_small = {})
+	void UpdatePosition(int center, int top, int ground_z, std::string_view str, std::string_view str_small = {})
 	{
 		this->kdtree_valid = true;
-		this->ViewportSign::UpdatePosition(center, top, str, str_small);
+		this->ViewportSign::UpdatePosition(center, top, ground_z, str, str_small);
+	}
+
+	/**
+	 * Update the position of a viewport sign that shows other strings in views of the two levels.
+	 * @param center The (preferred) center of the viewport sign.
+	 * @param top The new top of the sign.
+	 * @param ground_z Height of the ground \a top was worked out at.
+	 * @param strings The strings to show, by the level of the view.
+	 */
+	void UpdatePosition(int center, int top, int ground_z, const MapLevelArray<ViewportSignStrings> &strings)
+	{
+		this->kdtree_valid = true;
+		this->ViewportSign::UpdatePosition(center, top, ground_z, strings);
 	}
 };
 

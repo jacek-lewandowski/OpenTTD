@@ -322,6 +322,11 @@ void PerformanceMeasurer::SetExpectedRate(double rate)
 	_pf_data[elem].prev_index = 0;
 }
 
+TimingMeasurement GetAccumulatedDuration(PerformanceElement elem)
+{
+	return _pf_data[elem].acc_duration;
+}
+
 /**
  * Indicate that a cycle of "pause" where no processing occurs.
  * @param elem The element not currently being processed

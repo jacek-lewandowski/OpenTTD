@@ -59,7 +59,7 @@ uint16_t _disaster_delay;
 
 static void DisasterClearSquare(TileIndex tile)
 {
-	if (EnsureNoVehicleOnGround(tile).Failed()) return;
+	if (EnsureNoVehicleOnGround(OnSurface(tile)).Failed()) return;
 
 	switch (GetTileType(tile)) {
 		case TileType::Railway:
@@ -567,7 +567,7 @@ static bool DisasterTick_Big_Ufo(DisasterVehicle *v)
 		v->state = 2;
 
 		for (Vehicle *target : Vehicle::Iterate()) {
-			if (target->IsGroundVehicle()) {
+			if (target->IsGroundVehicle() && target->level == MapLevel::Surface) {
 				if (Delta(target->x_pos, v->x_pos) + Delta(target->y_pos, v->y_pos) <= 12 * (int)TILE_SIZE) {
 					target->breakdown_ctr = 5;
 					target->breakdown_delay = 0xF0;
@@ -604,7 +604,7 @@ static bool DisasterTick_Big_Ufo(DisasterVehicle *v)
 		const auto is_valid_target = [](const Train *t) {
 			return t->IsFrontEngine() // Only the engines
 				&& Company::IsHumanID(t->owner) // Don't break AIs
-				&& IsPlainRailTile(t->tile) // No tunnels
+				&& t->level == MapLevel::Surface && IsPlainRailTile(t->tile) // No tunnels, nothing underground
 				&& !t->vehstatus.Test(VehState::Crashed); // Not crashed
 		};
 

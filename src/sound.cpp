@@ -9,6 +9,7 @@
 
 #include "stdafx.h"
 #include "landscape.h"
+#include "sound_func.h"
 #include "sound_type.h"
 #include "soundloader_func.h"
 #include "mixer.h"
@@ -19,6 +20,7 @@
 #include "vehicle_base.h"
 #include "base_media_func.h"
 #include "base_media_sounds.h"
+#include "underground/underground_view.h"
 
 #include "safeguards.h"
 
@@ -190,35 +192,40 @@ void ChangeSoundSet(int index)
 }
 
 /**
- * Decide 'where' (between left and right speaker) to play the sound effect.
- * Note: Callers must determine if sound effects are enabled. This plays a sound regardless of the setting.
- * @param sound Sound effect to play
- * @param left   Left edge of virtual coordinates where the sound is produced
- * @param right  Right edge of virtual coordinates where the sound is produced
- * @param top    Top edge of virtual coordinates where the sound is produced
- * @param bottom Bottom edge of virtual coordinates where the sound is produced
+ * Which viewport hears a sound made on the map, and where between the left and right speaker.
+ * @param area Rectangle of what makes the sound, in the virtual coordinates of the surface.
+ * @param ground_z Height the rectangle was worked out at.
+ * @return Nothing when no viewport shows the place.
  */
-static void SndPlayScreenCoordFx(SoundID sound, int left, int right, int top, int bottom)
+std::optional<SoundHearing> HearMapSound(const Rect &area, int ground_z)
 {
 	/* Iterate from back, so that main viewport is checked first */
 	for (const Window *w : Window::IterateFromBack()) {
 		if (w->viewport == nullptr) continue;
 
 		const Viewport &vp = *w->viewport;
-		if (left < vp.virtual_left + vp.virtual_width && right > vp.virtual_left &&
-				top < vp.virtual_top + vp.virtual_height && bottom > vp.virtual_top) {
-			int screen_x = (left + right) / 2 - vp.virtual_left;
+		/* The viewport hears what it shows, wherever its level draws it. */
+		const int drop = MapToViewport(vp, 0, 0, ground_z).y - RemapCoords(0, 0, ground_z).y;
+		if (area.left < vp.virtual_left + vp.virtual_width && area.right > vp.virtual_left &&
+				area.top + drop < vp.virtual_top + vp.virtual_height && area.bottom + drop > vp.virtual_top) {
+			int screen_x = (area.left + area.right) / 2 - vp.virtual_left;
 			int width = (vp.virtual_width == 0 ? 1 : vp.virtual_width);
-			float panning = (float)screen_x / width;
-
-			StartSound(
-				sound,
-				panning,
-				_vol_factor_by_zoom[vp.zoom]
-			);
-			return;
+			return SoundHearing{static_cast<float>(screen_x) / width, vp.zoom};
 		}
 	}
+	return std::nullopt;
+}
+
+/**
+ * Play a sound effect as heard in the viewport that shows where it comes from.
+ * Note: Callers must determine if sound effects are enabled. This plays a sound regardless of the setting.
+ * @copydetails HearMapSound
+ * @param sound Sound effect to play.
+ */
+static void SndPlayScreenCoordFx(SoundID sound, const Rect &area, int ground_z)
+{
+	const std::optional<SoundHearing> hearing = HearMapSound(area, ground_z);
+	if (hearing.has_value()) StartSound(sound, hearing->panning, _vol_factor_by_zoom[hearing->zoom]);
 }
 
 void SndPlayTileFx(SoundID sound, TileIndex tile)
@@ -230,15 +237,12 @@ void SndPlayTileFx(SoundID sound, TileIndex tile)
 	Point pt = RemapCoords(x, y, z);
 	y += 2 * TILE_SIZE;
 	Point pt2 = RemapCoords(x, y, GetSlopePixelZ(x, y));
-	SndPlayScreenCoordFx(sound, pt.x, pt2.x, pt.y, pt2.y);
+	SndPlayScreenCoordFx(sound, {pt.x, pt.y, pt2.x, pt2.y}, z);
 }
 
 void SndPlayVehicleFx(SoundID sound, const Vehicle *v)
 {
-	SndPlayScreenCoordFx(sound,
-		v->coord.left, v->coord.right,
-		v->coord.top, v->coord.bottom
-	);
+	SndPlayScreenCoordFx(sound, {v->coord.left, v->coord.top, v->coord.right, v->coord.bottom}, v->z_pos);
 }
 
 void SndPlayFx(SoundID sound)

@@ -114,6 +114,7 @@ protected:
 
 public:
 	int num_steps = 0; ///< this is there for debugging purposes (hope it doesn't hurt)
+	bool handed_over = false; ///< a search of the surface met a ramp mouth it may take: its answer does not count
 
 public:
 	/** default constructor */
@@ -164,6 +165,7 @@ public:
 			}
 
 			Yapf().PfFollowNode(*best_open_node);
+			if (this->handed_over) break;
 			if (this->max_search_nodes != 0 && this->nodes.ClosedCount() >= this->max_search_nodes) break;
 
 			this->nodes.PopOpenNode(best_open_node->GetKey());

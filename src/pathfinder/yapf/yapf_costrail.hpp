@@ -53,6 +53,7 @@ protected:
 
 public:
 	bool stopped_on_first_two_way_signal = false;
+	bool hands_over = false; ///< this search is made again over both levels when it meets a mouth the train can enter
 
 protected:
 	static constexpr int MAX_SEGMENT_COST = 10000;
@@ -286,6 +287,17 @@ public:
 	}
 
 public:
+	/**
+	 * The surface has no way past a ramp mouth. Where the train can use the rail of the ramp below, give up for a search
+	 * over both levels.
+	 * @param follower A follower that has the rail types of the search.
+	 * @param mouth The tile of the mouth.
+	 */
+	inline void MeetMouth(const TrackFollower &follower, TileIndex mouth)
+	{
+		if (this->hands_over && follower.CanUseRailTypeAt({MapLevel::Underground, mouth})) Yapf().handed_over = true;
+	}
+
 	inline void SetMaxCost(int max_cost)
 	{
 		this->max_cost = max_cost;
@@ -346,6 +358,7 @@ public:
 		TILE prev = !has_parent ? TILE() : TILE(n.parent->GetLastTile(), n.parent->GetLastTrackdir());
 
 		EndSegmentReasons end_segment_reason{};
+		TileIndex mouth = INVALID_TILE;
 
 		TrackFollower follower_local{v, Yapf().GetCompatibleRailTypes()};
 
@@ -508,6 +521,8 @@ no_entry_cost: // jump here at the beginning if the node has no parent (it is th
 
 			if (!follower_local.Follow(cur.tile, cur.td)) {
 				assert(follower_local.err != TrackFollower::ErrorCode::None);
+				/* A signal that keeps the train out of this tile keeps it out of the mouth as well. */
+				if (follower_local.at_mouth && !end_segment_reason.Test(EndSegmentReason::DeadEnd)) mouth = follower_local.new_tile;
 				/* Can't move to the next tile (EOL?). */
 				if (follower_local.err == TrackFollower::ErrorCode::RailRoadType) {
 					end_segment_reason.Set(EndSegmentReason::RailType);
@@ -592,9 +607,13 @@ no_entry_cost: // jump here at the beginning if the node has no parent (it is th
 			/* Write back the segment information so it can be reused the next time. */
 			segment.cost = segment_cost;
 			segment.end_segment_reason = end_segment_reason & ESRF_CACHED_MASK;
+			segment.mouth = mouth;
 			/* Save end of segment back to the node. */
 			n.SetLastTileTrackdir(cur.tile, cur.td);
 		}
+
+		/* The cache is shared by all trains, so the rail type of the ramp is asked for each. */
+		if (segment.mouth != INVALID_TILE) this->MeetMouth(follower_local, segment.mouth);
 
 		/* Do we have an excuse why not to continue pathfinding in this direction? */
 		if (!target_seen && end_segment_reason.Any(ESRF_ABORT_PF_MASK)) {

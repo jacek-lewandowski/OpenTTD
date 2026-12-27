@@ -23,6 +23,7 @@
 #include "../strings_func.h"
 
 #include "table/strings.h"
+#include "../underground/underground_company.h"
 
 #include "../safeguards.h"
 
@@ -269,6 +270,8 @@ void AfterLoadCompanyStats()
 				break;
 		}
 	}
+
+	CountUndergroundInfrastructure();
 }
 
 /** We do need to read this single value, as the bigger it gets, the more data is stored. */

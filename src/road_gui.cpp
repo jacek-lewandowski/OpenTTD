@@ -575,6 +575,13 @@ struct BuildRoadToolbarWindow : Window {
 		}
 	}
 
+	/** Only dynamite works underground, until road vehicles can use what the other tools would build there. */
+	MapLevels GetPlacementLevels() const override
+	{
+		if (_game_mode != GameMode::Normal || this->last_started_action != WID_ROT_DEMOLISH) return MapLevel::Surface;
+		return {MapLevel::Surface, MapLevel::Underground};
+	}
+
 	void OnClick([[maybe_unused]] Point pt, WidgetID widget, [[maybe_unused]] int click_count) override
 	{
 		bool started;

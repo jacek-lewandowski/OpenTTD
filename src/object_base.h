@@ -62,7 +62,7 @@ struct Object : ObjectPool::PoolItem<&_object_pool> {
 	 * @pre type < NUM_OBJECTS
 	 * @return The number of objects of the given type.
 	 */
-	static inline uint16_t GetTypeCount(ObjectType type)
+	static inline uint32_t GetTypeCount(ObjectType type)
 	{
 		assert(type < NUM_OBJECTS);
 		return Object::counts[type];
@@ -75,7 +75,7 @@ struct Object : ObjectPool::PoolItem<&_object_pool> {
 	}
 
 protected:
-	static std::array<uint16_t, NUM_OBJECTS> counts; ///< Number of objects per type ingame
+	static std::array<uint32_t, NUM_OBJECTS> counts; ///< Number of objects per type ingame
 };
 
 /**

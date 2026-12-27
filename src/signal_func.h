@@ -11,9 +11,9 @@
 #define SIGNAL_FUNC_H
 
 #include "track_type.h"
-#include "tile_type.h"
 #include "direction_type.h"
 #include "company_type.h"
+#include "underground/underground_type.h"
 
 /**
  * Maps a trackdir to the bit that stores its status in the map arrays, in the
@@ -58,10 +58,10 @@ enum class SigSegState : uint8_t {
 	Path, ///< Segment is a path segment
 };
 
-SigSegState UpdateSignalsOnSegment(TileIndex tile, DiagDirection side, Owner owner);
-void SetSignalsOnBothDir(TileIndex tile, Track track, Owner owner);
-void AddTrackToSignalBuffer(TileIndex tile, Track track, Owner owner);
-void AddSideToSignalBuffer(TileIndex tile, DiagDirection side, Owner owner);
+SigSegState UpdateSignalsOnSegment(MapLocation location, DiagDirection side, Owner owner);
+void SetSignalsOnBothDir(MapLocation location, Track track, Owner owner);
+void AddTrackToSignalBuffer(MapLocation location, Track track, Owner owner);
+void AddSideToSignalBuffer(MapLocation location, DiagDirection side, Owner owner);
 void UpdateSignalsInBuffer();
 
 #endif /* SIGNAL_FUNC_H */

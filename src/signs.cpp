@@ -41,7 +41,7 @@ void Sign::UpdateVirtCoord()
 
 	if (this->sign.kdtree_valid) _viewport_sign_kdtree.Remove(ViewportSignKdtreeItem::MakeSign(this->index));
 
-	this->sign.UpdatePosition(pt.x, pt.y - 6 * ZOOM_BASE, GetString(STR_WHITE_SIGN, this->index));
+	this->sign.UpdatePosition(pt.x, pt.y - 6 * ZOOM_BASE, this->z, GetString(STR_WHITE_SIGN, this->index));
 
 	_viewport_sign_kdtree.Insert(ViewportSignKdtreeItem::MakeSign(this->index));
 }

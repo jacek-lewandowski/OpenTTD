@@ -458,11 +458,12 @@ static std::array<Vehicle *, TOTAL_TILE_HASH_SIZE> _vehicle_tile_hash{};
 /**
  * Iterator constructor.
  * Find first vehicle near (x, y).
+ * @param level The level to search on.
  * @param x The center X-coordinate.
  * @param y The center Y-coordinate.
  * @param max_dist The distance around the center to consider.
  */
-VehiclesNearTileXY::Iterator::Iterator(int32_t x, int32_t y, uint max_dist)
+VehiclesNearTileXY::Iterator::Iterator(MapLevel level, int32_t x, int32_t y, uint max_dist) : level(level)
 {
 	/* There are no negative tile coordinates */
 	this->pos_rect.left = std::max<int>(0, x - max_dist);
@@ -522,17 +523,17 @@ void VehiclesNearTileXY::Iterator::SkipEmptyBuckets()
  */
 void VehiclesNearTileXY::Iterator::SkipFalseMatches()
 {
-	while (this->current_veh != nullptr && !this->pos_rect.Contains({this->current_veh->x_pos, this->current_veh->y_pos})) this->Increment();
+	while (this->current_veh != nullptr && (this->current_veh->level != this->level || !this->pos_rect.Contains({this->current_veh->x_pos, this->current_veh->y_pos}))) this->Increment();
 }
 
 /**
  * Iterator constructor.
  * Find first vehicle on tile.
- * @param tile The tile to find the vehicles on.
+ * @param location The tile and level to find the vehicles on.
  */
-VehiclesOnTile::Iterator::Iterator(TileIndex tile) : tile(tile)
+VehiclesOnTile::Iterator::Iterator(MapLocation location) : location(location)
 {
-	this->current = _vehicle_tile_hash[GetTileHash(TileX(tile), TileY(tile))];
+	this->current = _vehicle_tile_hash[GetTileHash(TileX(location.tile), TileY(location.tile))];
 	this->SkipFalseMatches();
 }
 
@@ -550,25 +551,26 @@ void VehiclesOnTile::Iterator::Increment()
  */
 void VehiclesOnTile::Iterator::SkipFalseMatches()
 {
-	while (this->current != nullptr && this->current->tile != this->tile) this->Increment();
+	while (this->current != nullptr && this->current->GetLocation() != this->location) this->Increment();
 }
 
 /**
  * Ensure there is no vehicle at the ground at the given position.
- * @param tile Position to examine.
+ * @param location Position to examine.
  * @return Succeeded command (ground is free) or failed command (a vehicle is found).
  */
-CommandCost EnsureNoVehicleOnGround(TileIndex tile)
+CommandCost EnsureNoVehicleOnGround(MapLocation location)
 {
-	int z = GetTileMaxPixelZ(tile);
+	int z = GetTileMaxPixelZ(location.tile);
 
 	/* Value v is not safe in MP games, however, it is used to generate a local
 	 * error message only (which may be different for different machines).
 	 * Such a message does not affect MP synchronisation.
 	 */
-	for (const Vehicle *v : VehiclesOnTile(tile)) {
+	for (const Vehicle *v : VehiclesOnTile(location)) {
 		if (v->type == VehicleType::Disaster || (v->type == VehicleType::Aircraft && v->subtype == AIR_SHADOW)) continue;
-		if (v->z_pos > z) continue;
+		/* Below the ground there are no flying vehicles, and a ramp may run above the land over it. */
+		if (location.level == MapLevel::Surface && v->z_pos > z) continue;
 
 		return CommandCost(STR_ERROR_TRAIN_IN_THE_WAY + to_underlying(v->type));
 	}
@@ -589,7 +591,7 @@ CommandCost TunnelBridgeIsFree(TileIndex tile, TileIndex endtile, const Vehicle 
 		 * error message only (which may be different for different machines).
 		 * Such a message does not affect MP synchronisation.
 		 */
-		for (const Vehicle *v : VehiclesOnTile(t)) {
+		for (const Vehicle *v : VehiclesOnTile(OnSurface(t))) {
 			if (v->type != VehicleType::Train && v->type != VehicleType::Road && v->type != VehicleType::Ship) continue;
 			if (v == ignore) continue;
 			return CommandCost(STR_ERROR_TRAIN_IN_THE_WAY + to_underlying(v->type));
@@ -602,17 +604,17 @@ CommandCost TunnelBridgeIsFree(TileIndex tile, TileIndex endtile, const Vehicle 
  * Tests if a vehicle interacts with the specified track bits.
  * All track bits interact except parallel #TRACK_BIT_HORZ or #TRACK_BIT_VERT.
  *
- * @param tile The tile.
+ * @param location The tile and level.
  * @param track_bits The track bits.
  * @return \c true if no train that interacts, is found. \c false if a train is found.
  */
-CommandCost EnsureNoTrainOnTrackBits(TileIndex tile, TrackBits track_bits)
+CommandCost EnsureNoTrainOnTrackBits(MapLocation location, TrackBits track_bits)
 {
 	/* Value v is not safe in MP games, however, it is used to generate a local
 	 * error message only (which may be different for different machines).
 	 * Such a message does not affect MP synchronisation.
 	 */
-	for (const Vehicle *v : VehiclesOnTile(tile)) {
+	for (const Vehicle *v : VehiclesOnTile(location)) {
 		if (v->type != VehicleType::Train) continue;
 
 		const Train *t = Train::From(v);
@@ -1140,7 +1142,7 @@ static void DoDrawVehicle(const Vehicle *v)
 	for (uint i = 0; i < v->sprite_cache.sprite_seq.count; ++i) {
 		PaletteID pal2 = v->sprite_cache.sprite_seq.seq[i].pal;
 		if (!pal2 || v->vehstatus.Test(VehState::Crashed)) pal2 = pal;
-		AddSortableSpriteToDraw(v->sprite_cache.sprite_seq.seq[i].sprite, pal2, v->x_pos, v->y_pos, v->z_pos, v->bounds, shadowed);
+		AddSortableSpriteToDraw(v->sprite_cache.sprite_seq.seq[i].sprite, pal2, v->x_pos, v->y_pos, v->GetViewportZ(), v->bounds, shadowed);
 	}
 	EndSpriteCombine();
 }
@@ -1148,8 +1150,9 @@ static void DoDrawVehicle(const Vehicle *v)
 /**
  * Add the vehicle sprites that should be drawn at a part of the screen.
  * @param dpi Rectangle being drawn.
+ * @param level Level of the viewport: it shows the vehicles on it and no others, part by part.
  */
-void ViewportAddVehicles(DrawPixelInfo *dpi)
+void ViewportAddVehicles(DrawPixelInfo *dpi, MapLevel level)
 {
 	/* The bounding rectangle */
 	const int l = dpi->left;
@@ -1188,7 +1191,7 @@ void ViewportAddVehicles(DrawPixelInfo *dpi)
 
 			while (v != nullptr) {
 
-				if (!v->vehstatus.Test(VehState::Hidden) &&
+				if (!v->vehstatus.Test(VehState::Hidden) && v->level == level &&
 					l <= v->coord.right + xb &&
 					t <= v->coord.bottom + yb &&
 					r >= v->coord.left - xb &&
@@ -1270,7 +1273,7 @@ Vehicle *CheckClickOnVehicle(const Viewport &vp, int x, int y)
 			Vehicle *v = _vehicle_viewport_hash[hx + hy]; // already masked & 0xFFF
 
 			while (v != nullptr) {
-				if (!v->vehstatus.Any({VehState::Hidden, VehState::Unclickable}) &&
+				if (!v->vehstatus.Any({VehState::Hidden, VehState::Unclickable}) && v->level == vp.level &&
 					x >= v->coord.left && x <= v->coord.right &&
 					y >= v->coord.top && y <= v->coord.bottom) {
 
@@ -1576,7 +1579,7 @@ void VehicleEnterDepot(Vehicle *v)
 			SetDepotReservation(t->tile, false);
 			if (_settings_client.gui.show_track_reservation) MarkTileDirtyByTile(t->tile);
 
-			UpdateSignalsOnSegment(t->tile, DiagDirection::Invalid, t->owner);
+			UpdateSignalsOnSegment(OnSurface(t->tile), DiagDirection::Invalid, t->owner);
 			t->wait_counter = 0;
 			t->force_proceed = TFP_NONE;
 			t->flags.Reset(VehicleRailFlag::Reversed);
@@ -1715,7 +1718,7 @@ void Vehicle::UpdateBoundingBoxCoordinates(bool update_cache) const
 	this->sprite_cache.sprite_seq.GetBounds(&new_coord);
 
 	/* z-bounds are not used. */
-	Point pt = RemapCoords(this->x_pos + this->bounds.origin.x + this->bounds.offset.x, this->y_pos + this->bounds.origin.y + this->bounds.offset.y, this->z_pos);
+	Point pt = RemapCoords(this->x_pos + this->bounds.origin.x + this->bounds.offset.x, this->y_pos + this->bounds.origin.y + this->bounds.offset.y, this->GetViewportZ());
 	new_coord.left   += pt.x;
 	new_coord.top    += pt.y;
 	new_coord.right  += pt.x + 2 * ZOOM_BASE;
@@ -1725,7 +1728,7 @@ void Vehicle::UpdateBoundingBoxCoordinates(bool update_cache) const
 	if (_draw_bounding_boxes) {
 		int x = this->x_pos + this->bounds.origin.x;
 		int y = this->y_pos + this->bounds.origin.y;
-		int z = this->z_pos + this->bounds.origin.z;
+		int z = this->GetViewportZ() + this->bounds.origin.z;
 		new_coord.left   = std::min(new_coord.left, RemapCoords(x + bounds.extent.x, y, z).x);
 		new_coord.right  = std::max(new_coord.right, RemapCoords(x, y + bounds.extent.y, z).x + 1);
 		new_coord.top    = std::min(new_coord.top, RemapCoords(x, y, z + bounds.extent.z).y);
@@ -2226,11 +2229,11 @@ void Vehicle::DeleteUnreachedImplicitOrders()
 
 /**
  * Prepare everything to begin the loading when arriving at a station.
- * @pre IsTileType(this->tile, TileType::Station) || this->type == VehicleType::Ship.
+ * @pre The moving front is at a station, on either level, or the vehicle is a ship.
  */
 void Vehicle::BeginLoading()
 {
-	assert(IsTileType(this->GetMovingFront()->tile, TileType::Station) || this->type == VehicleType::Ship);
+	assert(this->type == VehicleType::Ship || GetStationIndexAt(this->GetMovingFront()->GetLocation()) != StationID::Invalid());
 
 	TimerGameTick::Ticks travel_time = TimerGameTick::counter - this->last_loading_tick;
 	if (this->current_order.IsType(OT_GOTO_STATION) &&
@@ -2411,8 +2414,9 @@ void Vehicle::LeaveStation()
 
 	if (this->type == VehicleType::Train && !this->vehstatus.Test(VehState::Crashed)) {
 		/* Trigger station animation (trains only) */
-		TileIndex tile = this->GetMovingFront()->tile;
-		if (IsTileType(tile, TileType::Station)) {
+		const Vehicle *moving_front = this->GetMovingFront();
+		const TileIndex tile = moving_front->tile;
+		if (moving_front->level == MapLevel::Surface && IsTileType(tile, TileType::Station)) {
 			TriggerStationRandomisation(st, tile, StationRandomTrigger::VehicleDeparts);
 			TriggerStationAnimation(st, tile, StationAnimationTrigger::VehicleDeparts);
 		}
@@ -2862,7 +2866,7 @@ void Vehicle::ShowVisualEffect() const
 		 * - is entering a station with an order to stop there and its speed is equal to maximum station entering speed
 		 */
 		if (t->flags.Test(VehicleRailFlag::Reversing) ||
-				(IsRailStationTile(moving_front->tile) && t->IsFrontEngine() && t->current_order.ShouldStopAtStation(t, GetStationIndex(moving_front->tile)) &&
+				(moving_front->level == MapLevel::Surface && IsRailStationTile(moving_front->tile) && t->IsFrontEngine() && t->current_order.ShouldStopAtStation(t, GetStationIndex(moving_front->tile)) &&
 				t->cur_speed >= max_speed)) {
 			return;
 		}
@@ -2892,9 +2896,11 @@ void Vehicle::ShowVisualEffect() const
 		 * - The vehicle is under a bridge
 		 * - The vehicle is on a depot tile
 		 * - The vehicle is on a tunnel tile
+		 * - The vehicle is underground, where all of the above would be asked of the tile over it
 		 * - The vehicle is a train engine that is currently unpowered */
 		if (effect_model == VisualEffectSpawnModel::None ||
 				v->vehstatus.Test(VehState::Hidden) ||
+				v->level != MapLevel::Surface ||
 				IsBridgeAboveVehicle(v) ||
 				IsDepotTile(v->tile) ||
 				IsTunnelTile(v->tile) ||

@@ -33,6 +33,7 @@
 #include "order_cmd.h"
 #include "company_cmd.h"
 #include "core/string_consumer.hpp"
+#include "underground/rail_location.h"
 #include "window_func.h"
 
 #include "widgets/order_widget.h"
@@ -359,14 +360,49 @@ void DrawOrderString(const Vehicle *v, const Order *order, VehicleOrderID order_
 }
 
 /**
- * Get the order command a vehicle can do in a given tile.
+ * Get the order to go to a station.
  * @param v Vehicle involved.
- * @param tile Tile being queried.
- * @return The order associated to vehicle v in given tile (or empty order if vehicle can do nothing in the tile).
+ * @param st The station.
+ * @return The order, or an empty one if the vehicle can do nothing there.
  */
-static Order GetOrderCmdFromTile(const Vehicle *v, TileIndex tile)
+static Order GetOrderCmdFromStation(const Vehicle *v, const Station *st)
 {
 	Order order{};
+	if (st->owner != _local_company && st->owner != OWNER_NONE) return order;
+
+	StationFacilities facil;
+	switch (v->type) {
+		case VehicleType::Ship:     facil = StationFacility::Dock;    break;
+		case VehicleType::Train:    facil = StationFacility::Train;   break;
+		case VehicleType::Aircraft: facil = StationFacility::Airport; break;
+		case VehicleType::Road:     facil = {StationFacility::BusStop, StationFacility::TruckStop}; break;
+		default: NOT_REACHED();
+	}
+	if (st->facilities.Any(facil)) {
+		order.MakeGoToStation(st->index);
+		if (IsCtrlPressed()) order.SetLoadType(OrderLoadType::FullLoadAny);
+		if (_settings_client.gui.new_nonstop && v->IsGroundVehicle()) order.SetNonStopType(OrderNonStopFlag::NonStop);
+		order.SetStopLocation(v->type == VehicleType::Train ? (OrderStopLocation)(_settings_client.gui.stop_location) : OrderStopLocation::FarEnd);
+	}
+	return order;
+}
+
+/**
+ * Get the order command a vehicle can do in a given tile.
+ * @param v Vehicle involved.
+ * @param location Tile being queried, and the level it was pointed at.
+ * @return The order associated to vehicle v in given tile (or empty order if vehicle can do nothing in the tile).
+ */
+static Order GetOrderCmdFromTile(const Vehicle *v, MapLocation location)
+{
+	Order order{};
+
+	/* Underground, a train has platforms to go to, and nothing else lies there. */
+	if (location.level == MapLevel::Underground) {
+		const Station *st = Station::GetIfValid(GetRailStationAt(location));
+		return st == nullptr || v->type != VehicleType::Train ? order : GetOrderCmdFromStation(v, st);
+	}
+	const TileIndex tile = location.tile;
 
 	/* check depot first */
 	if (IsDepotTypeTile(tile, (TransportType)(uint)v->type) && IsTileOwner(tile, _local_company)) {
@@ -416,22 +452,9 @@ static Order GetOrderCmdFromTile(const Vehicle *v, TileIndex tile)
 			const Industry *in = Industry::GetByTile(tile);
 			st = in->neutral_station;
 		}
-		if (st != nullptr && (st->owner == _local_company || st->owner == OWNER_NONE)) {
-			StationFacilities facil;
-			switch (v->type) {
-				case VehicleType::Ship:     facil = StationFacility::Dock;    break;
-				case VehicleType::Train:    facil = StationFacility::Train;   break;
-				case VehicleType::Aircraft: facil = StationFacility::Airport; break;
-				case VehicleType::Road:     facil = {StationFacility::BusStop, StationFacility::TruckStop}; break;
-				default: NOT_REACHED();
-			}
-			if (st->facilities.Any(facil)) {
-				order.MakeGoToStation(st->index);
-				if (IsCtrlPressed()) order.SetLoadType(OrderLoadType::FullLoadAny);
-				if (_settings_client.gui.new_nonstop && v->IsGroundVehicle()) order.SetNonStopType(OrderNonStopFlag::NonStop);
-				order.SetStopLocation(v->type == VehicleType::Train ? (OrderStopLocation)(_settings_client.gui.stop_location) : OrderStopLocation::FarEnd);
-				return order;
-			}
+		if (st != nullptr) {
+			Order station_order = GetOrderCmdFromStation(v, st);
+			if (!station_order.IsType(OT_NOTHING)) return station_order;
 		}
 	}
 
@@ -1188,8 +1211,9 @@ public:
 				VehicleOrderID sel = this->GetOrderFromPt(pt.y);
 
 				if (IsCtrlPressed() && sel < this->vehicle->GetNumOrders()) {
-					TileIndex xy = this->vehicle->GetOrder(sel)->GetLocation(this->vehicle);
-					if (xy != INVALID_TILE) ScrollMainWindowToTile(xy);
+					const Order &order = *this->vehicle->GetOrder(sel);
+					TileIndex xy = order.GetLocation(this->vehicle);
+					if (xy != INVALID_TILE) ScrollMainWindowToThing(MapLocation{GetThingLevel(order), xy});
 					return;
 				}
 
@@ -1452,10 +1476,17 @@ public:
 		return EventState::Handled;
 	}
 
+	/** Only a train has a place to go to underground: a platform. */
+	MapLevels GetPlacementLevels() const override
+	{
+		if (this->goto_type == OPOS_GOTO && this->vehicle->type == VehicleType::Train) return {MapLevel::Surface, MapLevel::Underground};
+		return MapLevel::Surface;
+	}
+
 	void OnPlaceObject([[maybe_unused]] Point pt, TileIndex tile) override
 	{
 		if (this->goto_type == OPOS_GOTO) {
-			const Order cmd = GetOrderCmdFromTile(this->vehicle, tile);
+			const Order cmd = GetOrderCmdFromTile(this->vehicle, {GetPlacementLevel(), tile});
 			if (cmd.IsType(OT_NOTHING)) return;
 
 			if (Command<Commands::InsertOrder>::Post(STR_ERROR_CAN_T_INSERT_NEW_ORDER, this->vehicle->tile, this->vehicle->index, this->OrderGetSel(), cmd)) {

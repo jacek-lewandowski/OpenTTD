@@ -837,7 +837,7 @@ struct DepotWindow : Window {
 				if (IsCtrlPressed()) {
 					ShowExtraViewportWindow(TileIndex(this->window_number));
 				} else {
-					ScrollMainWindowToTile(TileIndex(this->window_number));
+					ScrollMainWindowToThing(TileIndex(this->window_number));
 				}
 				break;
 

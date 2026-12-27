@@ -16,7 +16,11 @@
 #include "window_type.h"
 #include "tile_map.h"
 #include "station_type.h"
+#include "underground/underground_type.h"
 #include "vehicle_type.h"
+
+struct BaseStation;
+struct Order;
 
 static const int TILE_HEIGHT_STEP = 50; ///< One Z unit tile height difference is displayed as 50m.
 
@@ -48,6 +52,19 @@ inline void MaxZoomInOut(ZoomStateChange how, Window *w)
 	while (DoZoomInOutWindow(how, w)) {};
 }
 
+/** How the sprites of a tile enter a viewport. */
+enum class ViewportGroundMode : uint8_t {
+	Normal, ///< As the tile draws them.
+	FlatMap, ///< The surface seen from below: ground sprites recoloured dark, everything that stands on it dropped.
+	Shapes, ///< The buildings of the surface seen from below: what stands on a tile is drawn as glass and lines, its ground is dropped.
+	ShapesFromGround, ///< As Shapes, but the ground is the picture of what stands on the tile and becomes a shape too.
+	Underground, ///< Ground sprites lie in a layer of their own, above the whole flat map and the shapes.
+};
+
+void SetViewportGroundMode(ViewportGroundMode mode);
+bool IsDrawingFlatMap();
+bool IsDrawingShapes();
+
 void OffsetGroundSprite(int x, int y);
 
 void DrawGroundSprite(SpriteID image, PaletteID pal, const SubSprite *sub = nullptr, int extra_offs_x = 0, int extra_offs_y = 0);
@@ -77,6 +94,13 @@ bool ScrollWindowTo(int x, int y, int z, Window *w, bool instant = false);
 void RebuildViewportOverlay(Window *w);
 
 bool ScrollMainWindowToTile(TileIndex tile, bool instant = false);
+bool ShowThingLevelInMainView(MapLevel level = MapLevel::Surface);
+bool ScrollMainWindowToThing(TileIndex tile);
+bool ScrollMainWindowToThing(MapLocation location);
+bool ScrollMainWindowToThing(const Vehicle *v);
+bool ScrollMainWindowToThing(const BaseStation *st);
+MapLevel GetThingLevel(const BaseStation *st);
+MapLevel GetThingLevel(const Order &order);
 bool ScrollMainWindowTo(int x, int y, int z = -1, bool instant = false);
 
 void UpdateAllVirtCoords();

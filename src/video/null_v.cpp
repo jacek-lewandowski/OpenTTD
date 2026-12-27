@@ -11,8 +11,12 @@
 #include "../gfx_func.h"
 #include "../blitter/factory.hpp"
 #include "../saveload/saveload_func.h"
+#include "../string_func.h"
 #include "../window_func.h"
 #include "null_v.h"
+
+#include <chrono>
+#include <fstream>
 
 #include "../safeguards.h"
 
@@ -50,10 +54,22 @@ void VideoDriver_Null::MainLoop()
 {
 	uint i;
 
+	/* fork/tools/bench.py reads the duration of every game loop, in microseconds, from this file. */
+	const auto ticks_out = GetEnv("OTTD_BENCH_TICKS_OUT");
+	std::vector<double> times;
+	if (ticks_out.has_value()) times.reserve(this->ticks);
+
 	for (i = 0; i < this->ticks; i++) {
+		auto begin = std::chrono::steady_clock::now();
 		::GameLoop();
+		if (ticks_out.has_value()) times.push_back(std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - begin).count());
 		::InputLoop();
 		::UpdateWindows();
+	}
+
+	if (ticks_out.has_value()) {
+		std::ofstream f(std::string{*ticks_out});
+		for (double t : times) f << t << '\n';
 	}
 
 	/* If requested, make a save just before exit. The normal exit-flow is

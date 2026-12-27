@@ -55,10 +55,12 @@
 #include "stdafx.h"
 #include "bridge.h"
 #include "station_map.h"
+#include "rail.h"
 #include "viewport_func.h"
 #include "train.h"
 #include "rail_gui.h"
 #include "tunnelbridge_map.h"
+#include "underground/ramp_mouth_map.h"
 #include "tunnelbridge.h"
 #include "elrail_func.h"
 #include "company_base.h"
@@ -106,6 +108,12 @@ static TrackBits GetRailTrackBitsUniversal(TileIndex t, DiagDirections *override
 			}
 			return DiagDirToDiagTrack(GetTunnelBridgeDirection(t));
 
+		case TileType::RampMouth:
+			/* The mouth of a road ramp has no rail type. */
+			if (GetTileRailType(t) == INVALID_RAILTYPE || !HasRailCatenary(GetTileRailType(t))) return {};
+			if (override != nullptr) *override = GetRampMouthDirection(t);
+			return DiagDirToDiagTrack(GetRampMouthDirection(t));
+
 		case TileType::Road:
 			if (!IsLevelCrossing(t)) return {};
 			if (!HasRailCatenary(GetRailType(t))) return {};
@@ -142,8 +150,11 @@ static TrackBits MaskWireBits(TileIndex t, TrackBits tracks)
 		 * axis that still display wires to preserve visual continuity. */
 		TileIndex next_tile = TileAddByDiagDir(t, d);
 		RailType rt = GetTileRailType(next_tile);
+		/* The mouth of a ramp has no track status, as vehicles do not use ramps yet; its track is that of a tunnel mouth. */
+		const TrackBits next_tracks = IsRampMouthTile(next_tile) ? TrackBits{DiagDirToDiagTrack(GetRampMouthDirection(next_tile))} :
+				TrackdirBitsToTrackBits(GetTileTrackStatus(next_tile, TransportType::Rail, RoadTramType::Invalid).trackdirs);
 		if (rt == INVALID_RAILTYPE || !HasRailCatenary(rt) ||
-				(!TrackdirBitsToTrackBits(GetTileTrackStatus(next_tile, TransportType::Rail, RoadTramType::Invalid).trackdirs).Any(DiagdirReachesTracks(d)) &&
+				(!next_tracks.Any(DiagdirReachesTracks(d)) &&
 				(!HasStationTileRail(next_tile) || GetRailStationAxis(next_tile) != DiagDirToAxis(d) || !CanStationTileHaveWires(next_tile)))) {
 			neighbour_tdb |= DiagdirReachesTrackdirs(ReverseDiagDir(d));
 		}
@@ -184,7 +195,7 @@ static TrackBits MaskWireBits(TileIndex t, TrackBits tracks)
  */
 static inline SpriteID GetWireBase(TileIndex tile, TileContext context = TileContext::Normal)
 {
-	const RailTypeInfo *rti = GetRailTypeInfo(GetRailType(tile));
+	const RailTypeInfo *rti = GetRailTypeInfo(GetTileRailType(tile));
 	SpriteID wires = GetCustomRailSprite(rti, tile, RailSpriteType::Wires, context);
 	return wires == 0 ? SPR_WIRE_BASE : wires;
 }
@@ -197,7 +208,7 @@ static inline SpriteID GetWireBase(TileIndex tile, TileContext context = TileCon
  */
 static inline SpriteID GetPylonBase(TileIndex tile, TileContext context = TileContext::Normal)
 {
-	const RailTypeInfo *rti = GetRailTypeInfo(GetRailType(tile));
+	const RailTypeInfo *rti = GetRailTypeInfo(GetTileRailType(tile));
 	SpriteID pylons = GetCustomRailSprite(rti, tile, RailSpriteType::Pylons, context);
 	return pylons == 0 ? SPR_PYLON_BASE : pylons;
 }
@@ -209,10 +220,10 @@ static inline SpriteID GetPylonBase(TileIndex tile, TileContext context = TileCo
  */
 static void AdjustTileh(TileIndex tile, Slope *tileh)
 {
-	if (IsTileType(tile, TileType::TunnelBridge)) {
-		if (IsTunnel(tile)) {
-			*tileh = SLOPE_STEEP; // XXX - Hack to make tunnel entrances to always have a pylon
-		} else if (*tileh != SLOPE_FLAT) {
+	if (IsPortalTile(tile)) {
+		*tileh = SLOPE_STEEP; // XXX - Hack to make tunnel entrances to always have a pylon
+	} else if (IsTileType(tile, TileType::TunnelBridge)) {
+		if (*tileh != SLOPE_FLAT) {
 			*tileh = SLOPE_FLAT;
 		} else {
 			*tileh = InclinedSlope(GetTunnelBridgeDirection(tile));
@@ -259,12 +270,35 @@ static int GetPCPElevation(TileIndex tile, DiagDirection pcp_pos)
  */
 void DrawRailCatenaryOnTunnel(const TileInfo *ti)
 {
-	DiagDirection dir = GetTunnelBridgeDirection(ti->tile);
+	DiagDirection dir = GetPortalDirection(ti->tile);
 
 	SpriteID wire_base = GetWireBase(ti->tile);
 
 	const SortableSpriteStruct &sss = _rail_catenary_sprite_data_tunnel[dir];
 	AddSortableSpriteToDraw(wire_base + sss.image_offset, PAL_NONE, ti->x, ti->y, GetTilePixelZ(ti->tile), sss, IsTransparencySet(TransparencyOption::Catenary));
+}
+
+/** Base wire sprite of a rail type where no map tile can be asked, such as for the underground layer. */
+static SpriteID GetRailTypeWireBase(RailType rt)
+{
+	SpriteID wires = GetCustomRailSprite(GetRailTypeInfo(rt), INVALID_TILE, RailSpriteType::Wires);
+	return wires == 0 ? SPR_WIRE_BASE : wires;
+}
+
+/**
+ * Draw the wires of underground track. They hang from the tunnel roof, so no pylons are drawn.
+ * @param ti The underground tile, at the height of the plane.
+ * @param rt The rail type of the track.
+ * @param tracks The tracks to draw wires over.
+ */
+void DrawUndergroundCatenary(const TileInfo *ti, RailType rt, TrackBits tracks)
+{
+	SpriteID wire_base = GetRailTypeWireBase(rt);
+	for (Track t : tracks) {
+		/* The wire sprite for a flat tile held at both ends. */
+		const SortableSpriteStruct &sss = _rail_catenary_sprite_data[_rail_wires[0][to_underlying(t)][3]];
+		AddSortableSpriteToDraw(wire_base + sss.image_offset, PAL_NONE, ti->x, ti->y, ti->z, sss, IsTransparencySet(TransparencyOption::Catenary));
+	}
 }
 
 /**
@@ -321,7 +355,7 @@ static void DrawRailCatenaryRailway(const TileInfo *ti)
 		tileh[TileSource::Neighbour] = GetTileSlope(neighbour);
 		track_config[TileSource::Neighbour] = GetRailTrackBitsUniversal(neighbour, nullptr);
 		wire_config[TileSource::Neighbour] = MaskWireBits(neighbour, track_config[TileSource::Neighbour]);
-		if (IsTunnelTile(neighbour) && i != GetTunnelBridgeDirection(neighbour)) wire_config[TileSource::Neighbour] = track_config[TileSource::Neighbour] = {};
+		if (IsPortalTile(neighbour) && i != GetPortalDirection(neighbour)) wire_config[TileSource::Neighbour] = track_config[TileSource::Neighbour] = {};
 
 		/* Ignore station tiles that allow neither wires nor pylons. */
 		if (HasStationTileRail(neighbour) && !CanStationTileHavePylons(neighbour) && !CanStationTileHaveWires(neighbour)) wire_config[TileSource::Neighbour] = track_config[TileSource::Neighbour] = {};
@@ -439,7 +473,7 @@ static void DrawRailCatenaryRailway(const TileInfo *ti)
 	}
 
 	/* The wire above the tunnel is drawn together with the tunnel-roof (see DrawRailCatenaryOnTunnel()) */
-	if (IsTunnelTile(ti->tile)) return;
+	if (IsPortalTile(ti->tile)) return;
 
 	/* Don't draw a wire under a low bridge */
 	if (IsBridgeAbove(ti->tile) && !IsTransparencySet(TransparencyOption::Bridges)) {
@@ -567,6 +601,7 @@ void DrawRailCatenary(const TileInfo *ti)
 			break;
 
 		case TileType::TunnelBridge:
+		case TileType::RampMouth:
 		case TileType::Road:
 		case TileType::Station:
 			break;

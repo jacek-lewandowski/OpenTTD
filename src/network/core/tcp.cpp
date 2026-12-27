@@ -12,6 +12,8 @@
 
 #include "tcp.h"
 
+#include <utility>
+
 #include "../../safeguards.h"
 
 /** Close the socket. */
@@ -46,6 +48,20 @@ NetworkRecvStatus NetworkTCPSocketHandler::CloseConnection([[maybe_unused]] bool
 	this->packet_recv = nullptr;
 
 	return NetworkRecvStatus::Okay;
+}
+
+/**
+ * Take the socket and the unsent packets of a handler that is about to go.
+ * @param from The handler to take them from, which is left without a socket.
+ * @note The packets still point to \c from, which sending them does not use.
+ */
+void NetworkTCPSocketHandler::TakeOverSending(NetworkTCPSocketHandler &from)
+{
+	assert(!this->IsConnected());
+
+	this->sock = std::exchange(from.sock, INVALID_SOCKET);
+	this->writable = from.writable;
+	this->packet_queue = std::exchange(from.packet_queue, {});
 }
 
 /**

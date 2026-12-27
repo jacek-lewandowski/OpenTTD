@@ -242,8 +242,10 @@ static void HandleLinkClick(Link link)
 
 	if (IsCtrlPressed()) {
 		ShowExtraViewportWindow(xy);
-	} else {
+	} else if (link.type == LinkType::Tile) {
 		ScrollMainWindowToTile(xy);
+	} else {
+		ScrollMainWindowToThing(xy);
 	}
 }
 

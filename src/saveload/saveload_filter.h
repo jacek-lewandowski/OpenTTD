@@ -86,6 +86,11 @@ struct SaveFilter {
 	}
 };
 
+#if defined(WITH_LIBLZMA)
+uint LZMAEncoderThreads(uint processors);
+std::shared_ptr<SaveFilter> CreateLZMASaveFilter(std::shared_ptr<SaveFilter> chain, uint8_t compression_level, uint threads);
+#endif /* WITH_LIBLZMA */
+
 /**
  * Instantiator for a save filter.
  * @param chain             The next filter in this chain.

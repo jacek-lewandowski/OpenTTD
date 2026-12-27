@@ -27,6 +27,7 @@
 #include "dropdown_type.h"
 #include "dropdown_func.h"
 #include "station_base.h"
+#include "underground/rail_location.h"
 #include "waypoint_base.h"
 #include "tilehighlight_func.h"
 #include "company_base.h"
@@ -121,13 +122,16 @@ void FindStationsAroundSelection()
 	/* Tile area for TileHighlightData */
 	TileArea location(TileVirtXY(_thd.pos.x, _thd.pos.y), _thd.size.x / TILE_SIZE - 1, _thd.size.y / TILE_SIZE - 1);
 
-	/* If the current tile is already a station, then it must be the nearest station. */
-	if (IsTileType(location.tile, TileType::Station) && GetTileOwner(location.tile) == _local_company) {
-		typename T::StationType *st = T::StationType::GetByTile(location.tile);
-		if (st != nullptr && T::IsValidBaseStation(st)) {
-			SetViewportCatchmentSpecializedStation<typename T::StationType>(st, true);
-			return;
-		}
+	/* If the current tile is already a station of the level the tool works on, then it must be the nearest station. */
+	StationID under_pointer = StationID::Invalid();
+	if (_thd.level == MapLevel::Underground) {
+		under_pointer = GetRailStationAt({MapLevel::Underground, location.tile});
+	} else if (IsTileType(location.tile, TileType::Station)) {
+		under_pointer = GetStationIndex(location.tile);
+	}
+	if (T::IsValidID(under_pointer) && T::StationType::Get(under_pointer)->owner == _local_company) {
+		SetViewportCatchmentSpecializedStation<typename T::StationType>(T::StationType::Get(under_pointer), true);
+		return;
 	}
 
 	/* Extended area by one tile */
@@ -138,20 +142,23 @@ void FindStationsAroundSelection()
 	int max_c = T::IsWaypoint() && !T::IsAcceptableWaypointTile(location.tile) ? 0 : 1;
 	TileArea ta(TileXY(std::max<int>(0, x - max_c), std::max<int>(0, y - max_c)), TileXY(std::min<int>(Map::MaxX(), x + location.w + max_c), std::min<int>(Map::MaxY(), y + location.h + max_c)));
 
-	typename T::StationType *adjacent = nullptr;
-
-	/* Direct loop instead of ForAllStationsAroundTiles as we are not interested in catchment area */
+	/* Direct loop instead of ForAllStationsAroundTiles as we are not interested in catchment area.
+	 * Stations join across levels, so those with a platform underground there count as well. */
+	FlatSet<StationID> around;
 	for (TileIndex tile : ta) {
-		if (IsTileType(tile, TileType::Station) && GetTileOwner(tile) == _local_company) {
-			typename T::StationType *st = T::StationType::GetByTile(tile);
-			if (st == nullptr || !T::IsValidBaseStation(st)) continue;
-			if (adjacent != nullptr && st != adjacent) {
-				/* Multiple nearby, distant join is required. */
-				adjacent = nullptr;
-				break;
-			}
-			adjacent = st;
+		if (IsTileType(tile, TileType::Station)) around.insert(GetStationIndex(tile));
+	}
+	AddUndergroundStationsAround(ta, around);
+
+	typename T::StationType *adjacent = nullptr;
+	for (StationID id : around) {
+		if (!T::IsValidID(id) || T::StationType::Get(id)->owner != _local_company) continue;
+		if (adjacent != nullptr) {
+			/* Multiple nearby, distant join is required. */
+			adjacent = nullptr;
+			break;
 		}
+		adjacent = T::StationType::Get(id);
 	}
 	SetViewportCatchmentSpecializedStation<typename T::StationType>(adjacent, true);
 }
@@ -631,9 +638,9 @@ public:
 				assert(st->owner == this->window_number || st->owner == OWNER_NONE);
 
 				if (IsCtrlPressed()) {
-					ShowExtraViewportWindow(st->xy);
+					ShowExtraViewportWindow(st->xy, GetThingLevel(st));
 				} else {
-					ScrollMainWindowToTile(st->xy);
+					ScrollMainWindowToThing(st);
 				}
 				break;
 			}
@@ -1866,7 +1873,7 @@ struct StationViewWindow : public Window {
 					if (grouping == GR_NEXT && str == STR_STATION_VIEW_VIA) str = this->SearchNonStop(cd, station, column);
 
 					if (pos == -this->scroll_to_row && Station::IsValidID(station)) {
-						ScrollMainWindowToTile(Station::Get(station)->xy);
+						ScrollMainWindowToThing(Station::Get(station));
 					}
 				}
 
@@ -2010,9 +2017,10 @@ struct StationViewWindow : public Window {
 
 			case WID_SV_LOCATION:
 				if (IsCtrlPressed()) {
-					ShowExtraViewportWindow(Station::Get(this->window_number)->xy);
+					const Station *st = Station::Get(this->window_number);
+					ShowExtraViewportWindow(st->xy, GetThingLevel(st));
 				} else {
-					ScrollMainWindowToTile(Station::Get(this->window_number)->xy);
+					ScrollMainWindowToThing(Station::Get(this->window_number));
 				}
 				break;
 
@@ -2232,6 +2240,26 @@ static std::vector<TileAndStation> _deleted_stations_nearby;
 static std::vector<StationID> _stations_nearby_list;
 
 /**
+ * Add a station to _stations_nearby_list if it is the company's own and joining it keeps within the station spread.
+ * @param sid The station.
+ * @param ctx Pointer to TileArea context
+ * @tparam T the station filter type
+ */
+template <class T>
+static void AddNearbyStationIfJoinable(StationID sid, const TileArea *ctx)
+{
+	/* This station is (likely) a waypoint */
+	if (!T::IsValidID(sid)) return;
+
+	const BaseStation *st = BaseStation::Get(sid);
+	if (st->owner != _local_company || std::ranges::find(_stations_nearby_list, sid) != _stations_nearby_list.end()) return;
+
+	if (CheckStationSpread(st->spread, *ctx).Succeeded()) {
+		_stations_nearby_list.push_back(sid);
+	}
+}
+
+/**
  * Add station on this tile to _stations_nearby_list if it's fully within the
  * station spread.
  * @param tile Tile just being checked
@@ -2251,20 +2279,10 @@ static void AddNearbyStation(TileIndex tile, TileArea *ctx)
 		}
 	}
 
-	/* Check if own station and if we stay within station spread */
-	if (!IsTileType(tile, TileType::Station)) return;
-
-	StationID sid = GetStationIndex(tile);
-
-	/* This station is (likely) a waypoint */
-	if (!T::IsValidID(sid)) return;
-
-	const BaseStation *st = BaseStation::Get(sid);
-	if (st->owner != _local_company || std::ranges::find(_stations_nearby_list, sid) != _stations_nearby_list.end()) return;
-
-	if (CheckStationSpread(st->spread, *ctx).Succeeded()) {
-		_stations_nearby_list.push_back(sid);
-	}
+	/* The station of the tile, and that of a platform below it: stations join across levels. */
+	if (IsTileType(tile, TileType::Station)) AddNearbyStationIfJoinable<T>(GetStationIndex(tile), ctx);
+	const StationID below = GetRailStationAt({MapLevel::Underground, tile});
+	if (below != StationID::Invalid()) AddNearbyStationIfJoinable<T>(below, ctx);
 }
 
 /**

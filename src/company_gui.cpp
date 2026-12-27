@@ -2193,7 +2193,7 @@ struct CompanyWindow : Window
 				if (IsCtrlPressed()) {
 					ShowExtraViewportWindow(tile);
 				} else {
-					ScrollMainWindowToTile(tile);
+					ScrollMainWindowToThing(tile);
 				}
 				break;
 			}

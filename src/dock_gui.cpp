@@ -147,6 +147,13 @@ struct BuildDocksToolbarWindow : Window {
 		}
 	}
 
+	/** Only dynamite has a meaning underground. */
+	MapLevels GetPlacementLevels() const override
+	{
+		if (this->last_clicked_widget == WID_DT_DEMOLISH) return {MapLevel::Surface, MapLevel::Underground};
+		return MapLevel::Surface;
+	}
+
 	void OnClick([[maybe_unused]] Point pt, WidgetID widget, [[maybe_unused]] int click_count) override
 	{
 		switch (widget) {
