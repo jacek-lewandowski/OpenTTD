@@ -25,6 +25,7 @@
 #include "network/network.h"
 #include "saveload/saveload_type.h"
 #include "timer/timer_game_calendar.h"
+#include "underground/underground_type.h"
 
 const uint TILE_AXIAL_DISTANCE = 192; ///< Logical length of the tile in any DiagDirection used in vehicle movement.
 const uint TILE_CORNER_DISTANCE = 128; ///< Logical length of the tile corner crossing in any non-diagonal direction used in vehicle movement.
@@ -217,6 +218,7 @@ public:
 	friend void Ptrs_VEHS();
 
 	TileIndex tile = INVALID_TILE; ///< Current tile index
+	MapLevel level = MapLevel::Surface; ///< Level of #tile: the map arrays describe it only on the surface. Only trains leave the surface.
 
 	/**
 	 * Heading for this tile.
@@ -372,6 +374,11 @@ public:
 	 * @return \c true iff this vehicle is the moving front of the vehicle chain.
 	 */
 	bool IsMovingFront() const { return this->First()->IsPrimaryVehicle() && (this->IsDrivingBackwards() ? this->Next() : this->Previous()) == nullptr; }
+
+	MapLocation GetLocation() const { return {this->level, this->tile}; }
+
+	/** The height a viewport of this vehicle's level draws it at: the underground is one flat plane, ramps included. */
+	int GetViewportZ() const { return this->level == MapLevel::Surface ? this->z_pos : UNDERGROUND_PLANE_Z; }
 
 	/**
 	 * Get the moving front of the vehicle chain.

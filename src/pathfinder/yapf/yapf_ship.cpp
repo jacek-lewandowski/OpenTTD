@@ -378,7 +378,7 @@ public:
 
 		if (IsDockingTile(n.GetTile())) {
 			/* Check docking tile for occupancy. */
-			uint count = std::ranges::count_if(VehiclesOnTile(n.GetTile()), [](const Vehicle *v) {
+			uint count = std::ranges::count_if(VehiclesOnTile(OnSurface(n.GetTile())), [](const Vehicle *v) {
 				/* Ignore other vehicles (aircraft) and ships inside depot. */
 				return v->type == VehicleType::Ship && !v->vehstatus.Test(VehState::Hidden);
 			});

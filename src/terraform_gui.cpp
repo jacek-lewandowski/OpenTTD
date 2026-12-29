@@ -37,6 +37,7 @@
 #include "landscape_cmd.h"
 #include "terraform_cmd.h"
 #include "object_cmd.h"
+#include "underground/underground_cmd.h"
 
 #include "widgets/terraform_widget.h"
 
@@ -224,6 +225,11 @@ bool GUIPlaceProcDragXY(ViewportDragDropSelectionProcess proc, TileIndex start_t
 
 	switch (proc) {
 		case DDSP_DEMOLISH_AREA:
+			/* Dynamite works on the level of the window the drag started in. */
+			if (GetPlacementLevel() == MapLevel::Underground) {
+				Command<Commands::ClearUndergroundArea>::Post(STR_ERROR_CAN_T_CLEAR_THIS_AREA, CcPlaySound_EXPLOSION, end_tile, start_tile, IsCtrlPressed());
+				break;
+			}
 			Command<Commands::ClearArea>::Post(STR_ERROR_CAN_T_CLEAR_THIS_AREA, CcPlaySound_EXPLOSION, end_tile, start_tile, IsCtrlPressed());
 			break;
 		case DDSP_RAISE_AND_LEVEL_AREA:
@@ -276,6 +282,13 @@ struct TerraformToolbarWindow : Window {
 		/* Don't show the place object button when there are no objects to place. */
 		NWidgetStacked *show_object = this->GetWidget<NWidgetStacked>(WID_TT_SHOW_PLACE_OBJECT);
 		show_object->SetDisplayedPlane(ObjectClass::GetUIClassCount() != 0 ? 0 : SZSP_NONE);
+	}
+
+	/** Only dynamite has a meaning underground. */
+	MapLevels GetPlacementLevels() const override
+	{
+		if (this->last_user_action == WID_TT_DEMOLISH) return {MapLevel::Surface, MapLevel::Underground};
+		return MapLevel::Surface;
 	}
 
 	void OnClick([[maybe_unused]] Point pt, WidgetID widget, [[maybe_unused]] int click_count) override

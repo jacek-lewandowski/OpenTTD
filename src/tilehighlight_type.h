@@ -49,6 +49,7 @@ struct TileHighlightData {
 	Point offs;          ///< Offset, in tile "units", for the blue coverage area from the selected area's northern tile.
 	Point outersize;     ///< Size, in tile "units", of the blue coverage area excluding the side of the selected area.
 	bool diagonal;       ///< Whether the dragged area is a 45 degrees rotated rectangle.
+	MapLevel level;      ///< Level the armed tool works on; only viewports of this level show the selection.
 
 	bool freeze;         ///< Freeze highlight in place.
 

@@ -10,6 +10,7 @@
 #include "stdafx.h"
 #include "window_gui.h"
 #include "viewport_func.h"
+#include "gui.h"
 #include "strings_func.h"
 #include "zoom_func.h"
 #include "window_func.h"
@@ -18,6 +19,8 @@
 
 #include "table/strings.h"
 #include "table/sprites.h"
+
+#include "underground/underground_view.h"
 
 #include "safeguards.h"
 
@@ -36,6 +39,7 @@ static constexpr std::initializer_list<NWidgetPart> _nested_extra_viewport_widge
 	NWidget(NWID_HORIZONTAL),
 		NWidget(WWT_PUSHIMGBTN, Colours::Grey, WID_EV_ZOOM_IN), SetSpriteTip(SPR_IMG_ZOOMIN, STR_TOOLBAR_TOOLTIP_ZOOM_THE_VIEW_IN),
 		NWidget(WWT_PUSHIMGBTN, Colours::Grey, WID_EV_ZOOM_OUT), SetSpriteTip(SPR_IMG_ZOOMOUT, STR_TOOLBAR_TOOLTIP_ZOOM_THE_VIEW_OUT),
+		NWidget(WWT_IMGBTN, Colours::Grey, WID_EV_UNDERGROUND), SetSpriteTip(SPR_IMG_UNDERGROUND_VIEW, STR_TOOLBAR_TOOLTIP_UNDERGROUND_VIEW),
 		NWidget(NWID_HORIZONTAL, NWidContainerFlag::EqualSize),
 			NWidget(WWT_PUSHTXTBTN, Colours::Grey, WID_EV_MAIN_TO_VIEW), SetFill(1, 1), SetResize(1, 0),
 										SetStringTip(STR_EXTRA_VIEW_MOVE_MAIN_TO_VIEW, STR_EXTRA_VIEW_MOVE_MAIN_TO_VIEW_TOOLTIP),
@@ -78,9 +82,13 @@ public:
 		switch (widget) {
 			case WID_EV_ZOOM_IN: DoZoomInOutWindow(ZOOM_IN,  this); break;
 			case WID_EV_ZOOM_OUT: DoZoomInOutWindow(ZOOM_OUT, this); break;
+			case WID_EV_UNDERGROUND:
+				SetViewportLevel(this, this->viewport->level == MapLevel::Surface ? MapLevel::Underground : MapLevel::Surface);
+				break;
 
 			case WID_EV_MAIN_TO_VIEW: { // location button (move main view to same spot as this view) 'Paste Location'
 				Window *w = GetMainWindow();
+				SetViewportLevel(w, this->viewport->level);
 				int x = this->viewport->scrollpos_x; // Where is the main looking at
 				int y = this->viewport->scrollpos_y;
 
@@ -93,6 +101,7 @@ public:
 
 			case WID_EV_VIEW_TO_MAIN: { // inverse location button (move this view to same spot as main view) 'Copy Location'
 				const Window *w = GetMainWindow();
+				SetViewportLevel(this, w->viewport->level);
 				int x = w->viewport->scrollpos_x;
 				int y = w->viewport->scrollpos_y;
 
@@ -101,6 +110,12 @@ public:
 				break;
 			}
 		}
+	}
+
+	void OnPaint() override
+	{
+		this->SetWidgetLoweredState(WID_EV_UNDERGROUND, this->viewport->level == MapLevel::Underground);
+		this->DrawWidgets();
 	}
 
 	void OnResize() override
@@ -157,14 +172,14 @@ static WindowDesc _extra_viewport_desc(
  * Show a new Extra Viewport window.
  * @param tile Tile to center the view on. INVALID_TILE means to use the center of main viewport.
  */
-void ShowExtraViewportWindow(TileIndex tile)
+void ShowExtraViewportWindow(TileIndex tile, MapLevel level)
 {
 	int i = 0;
 
 	/* find next free window number for extra viewport */
 	while (FindWindowById(WindowClass::ExtraViewport, i) != nullptr) i++;
 
-	new ExtraViewportWindow(_extra_viewport_desc, i, tile);
+	SetViewportLevel(new ExtraViewportWindow(_extra_viewport_desc, i, tile), level);
 }
 
 /**

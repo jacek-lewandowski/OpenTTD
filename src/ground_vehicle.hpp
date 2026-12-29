@@ -13,6 +13,7 @@
 #include "vehicle_base.h"
 #include "landscape.h"
 #include "window_func.h"
+#include "underground/rail_location.h"
 
 #include "widgets/vehicle_widget.h"
 
@@ -121,6 +122,12 @@ struct GroundVehicle : public SpecializedVehicle<T, Type> {
 		return incl;
 	}
 
+	/** The height of the ground at a point of the vehicle's tile, or of the track there if the vehicle is below. */
+	inline int GetGroundZ(int x, int y) const
+	{
+		return this->level == MapLevel::Surface ? GetSlopePixelZ(x, y, true) : GetRailZ(this->GetLocation(), x, y);
+	}
+
 	/**
 	 * Updates vehicle's Z position and inclination.
 	 * Used when the vehicle entered given tile.
@@ -129,7 +136,7 @@ struct GroundVehicle : public SpecializedVehicle<T, Type> {
 	 */
 	inline void UpdateZPositionAndInclination()
 	{
-		this->z_pos = GetSlopePixelZ(this->x_pos, this->y_pos, true);
+		this->z_pos = this->GetGroundZ(this->x_pos, this->y_pos);
 		this->gv_flags.Reset({GroundVehicleFlag::GoingUp, GroundVehicleFlag::GoingDown});
 
 		if (T::From(this)->TileMayHaveSlopedTrack()) {
@@ -137,7 +144,7 @@ struct GroundVehicle : public SpecializedVehicle<T, Type> {
 			 * direction it is sloped, we get the 'z' at the center of
 			 * the tile (middle_z) and the edge of the tile (old_z),
 			 * which we then can compare. */
-			int middle_z = GetSlopePixelZ((this->x_pos & ~TILE_UNIT_MASK) | (TILE_SIZE / 2), (this->y_pos & ~TILE_UNIT_MASK) | (TILE_SIZE / 2), true);
+			int middle_z = this->GetGroundZ((this->x_pos & ~TILE_UNIT_MASK) | (TILE_SIZE / 2), (this->y_pos & ~TILE_UNIT_MASK) | (TILE_SIZE / 2));
 
 			if (middle_z != this->z_pos) {
 				this->gv_flags.Set((middle_z > this->z_pos) ? GroundVehicleFlag::GoingUp : GroundVehicleFlag::GoingDown);
@@ -194,7 +201,7 @@ struct GroundVehicle : public SpecializedVehicle<T, Type> {
 		if (this->gv_flags.Any({GroundVehicleFlag::GoingUp, GroundVehicleFlag::GoingDown})) {
 			if (T::From(this)->HasToUseGetSlopePixelZ()) {
 				/* In some cases, we have to use GetSlopePixelZ() */
-				this->z_pos = GetSlopePixelZ(this->x_pos, this->y_pos, true);
+				this->z_pos = this->GetGroundZ(this->x_pos, this->y_pos);
 				return;
 			}
 			/* DirToDiagDir() is a simple right shift */
@@ -213,7 +220,7 @@ struct GroundVehicle : public SpecializedVehicle<T, Type> {
 			this->z_pos += this->gv_flags.Test(GroundVehicleFlag::GoingUp) ? d : -d;
 		}
 
-		assert(this->z_pos == GetSlopePixelZ(this->x_pos, this->y_pos, true));
+		assert(this->z_pos == this->GetGroundZ(this->x_pos, this->y_pos));
 	}
 
 	/**

@@ -226,6 +226,18 @@ static uint32_t GetClosestObject(TileIndex tile, ObjectType type, const Object *
 }
 
 /**
+ * The number of objects of a type as variable 0x64 tells it, in the 16 bits the NewGRF specification gives it.
+ * READ OUTSIDE: NewGRF add-ons.
+ * @param count The number of objects of the type.
+ * @return The count, at most 65535 on maps with a side above 4096; on others its low 16 bits, as the unmodified game gives it.
+ */
+static uint16_t GetObjectCountVariable(uint32_t count)
+{
+	if (std::max(Map::SizeX(), Map::SizeY()) <= UPSTREAM_MAX_MAP_SIZE) return static_cast<uint16_t>(count);
+	return ClampTo<uint16_t>(count);
+}
+
+/**
  * Implementation of var 65
  * @param object ResolverObject owning the temporary storage.
  * @param local_id Parameter given to the callback, which is the set id, or the local id, in our terminology.
@@ -257,7 +269,7 @@ static uint32_t GetCountAndDistanceOfClosestInstance(const ResolverObject &objec
 	/* If the object type is invalid, there is none and the closest is far away. */
 	if (idx >= NUM_OBJECTS) return 0 | 0xFFFF;
 
-	return Object::GetTypeCount(idx) << 16 | ClampTo<uint16_t>(GetClosestObject(tile, idx, current));
+	return GetObjectCountVariable(Object::GetTypeCount(idx)) << 16 | ClampTo<uint16_t>(GetClosestObject(tile, idx, current));
 }
 
 /* virtual */ uint32_t ObjectScopeResolver::GetVariable(uint8_t variable, [[maybe_unused]] uint32_t parameter, bool &available) const

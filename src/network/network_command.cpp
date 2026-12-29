@@ -47,11 +47,14 @@
 #include "../train_cmd.h"
 #include "../tree_cmd.h"
 #include "../tunnelbridge_cmd.h"
+#include "../underground/underground_cmd.h"
 #include "../vehicle_cmd.h"
 #include "../viewport_cmd.h"
 #include "../water_cmd.h"
 #include "../waypoint_cmd.h"
 #include "../script/script_cmd.h"
+
+#include "../underground/underground_ramp_gui.h"
 
 #include "../safeguards.h"
 
@@ -66,6 +69,7 @@ static constexpr auto _callback_tuple = std::make_tuple(
 	&CcFoundTown,
 	&CcBuildRoadTunnel,
 	&CcBuildRailTunnel,
+	&CcBuildRamp,
 	&CcBuildWagon,
 	&CcRoadDepot,
 	&CcRailDepot,

@@ -9,6 +9,7 @@
 
 #include "stdafx.h"
 #include "texteff.hpp"
+#include "landscape.h"
 #include "transparency.h"
 #include "viewport_func.h"
 #include "settings_type.h"
@@ -28,7 +29,7 @@ struct TextEffect : public ViewportSign {
 	void Reset()
 	{
 		this->MarkDirty();
-		this->width_normal = 0;
+		this->width = {};
 		this->mode = TextEffectMode::Invalid;
 	}
 
@@ -37,8 +38,17 @@ struct TextEffect : public ViewportSign {
 
 static std::vector<TextEffect> _text_effects; ///< Text effects are stored there
 
-/* Text Effects */
-TextEffectID AddTextEffect(EncodedString &&msg, int center, int y, uint8_t duration, TextEffectMode mode)
+/**
+ * Show a text over a place of the map.
+ * @param msg The text.
+ * @param x World X position of the place.
+ * @param y World Y position of the place.
+ * @param z World Z position of the place.
+ * @param duration How long a rising text stays, in ticks.
+ * @param mode Whether the text rises or stays.
+ * @return ID of the effect, or INVALID_TE_ID when none was made.
+ */
+TextEffectID AddTextEffect(EncodedString &&msg, int x, int y, int z, uint8_t duration, TextEffectMode mode)
 {
 	if (_game_mode == GameMode::Menu) return INVALID_TE_ID;
 
@@ -57,8 +67,9 @@ TextEffectID AddTextEffect(EncodedString &&msg, int center, int y, uint8_t durat
 	te.mode = mode;
 
 	/* Make sure we only dirty the new area */
-	te.width_normal = 0;
-	te.UpdatePosition(center, y, te.msg.GetDecodedString());
+	te.width = {};
+	const Point pt = RemapCoords(x, y, z);
+	te.UpdatePosition(pt.x, pt.y, z, te.msg.GetDecodedString());
 
 	return static_cast<TextEffectID>(it - std::begin(_text_effects));
 }
@@ -70,7 +81,7 @@ void UpdateTextEffect(TextEffectID te_id, EncodedString &&msg)
 	if (msg == te.msg) return;
 	te.msg = std::move(msg);
 
-	te.UpdatePosition(te.center, te.top, te.msg.GetDecodedString());
+	te.UpdatePosition(te.center, te.top, te.ground_z, te.msg.GetDecodedString());
 }
 
 void UpdateAllTextEffectVirtCoords()
@@ -78,7 +89,7 @@ void UpdateAllTextEffectVirtCoords()
 	for (auto &te : _text_effects) {
 		if (!te.IsValid()) continue;
 
-		te.UpdatePosition(te.center, te.top, te.msg.GetDecodedString());
+		te.UpdatePosition(te.center, te.top, te.ground_z, te.msg.GetDecodedString());
 	}
 }
 

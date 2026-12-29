@@ -17,11 +17,14 @@
 #include "economy_func.h"
 #include "rail.h"
 #include "linkgraph/linkgraph_type.h"
+#include "strings_type.h"
+#include "underground/underground_type.h"
 
 void ModifyStationRatingAround(TileIndex tile, Owner owner, int amount, uint radius);
 
 void ShowStationViewWindow(StationID station);
 void UpdateAllStationVirtCoords();
+StringID GetStationSignString(const Station *st, MapLevel level, bool zoomed_out);
 void ClearAllStationCachedNames();
 
 CommandCost CheckStationSpread(TileArea area, const TileArea &new_area);
@@ -41,6 +44,37 @@ bool HasStationInUse(StationID station, bool include_company, CompanyID company)
 
 void DeleteOilRig(TileIndex t);
 void UpdateStationDockingTiles(Station *st);
+void UpdateStationAfterRailRemoval(Station *st);
+CommandCost FindOrCreateRailStation(Station **st, DoCommandFlags flags, StationID existing_station, StationID station_to_join, bool adjacent, TileArea area);
+
+/**
+ * When Price::BuildStationRailLength is charged, as the tiles of a rail station's area are walked row by row: for the
+ * first one that is charged for, and again after each run of \c numtracks + 1 tiles.
+ */
+class RailStationLengthPrice {
+	uint8_t numtracks;
+	uint8_t tracknum = 0;
+	bool ready = true;
+
+public:
+	explicit RailStationLengthPrice(uint8_t numtracks) : numtracks(numtracks) {}
+
+	/** Go on to the next tile of the area. */
+	void NextTile()
+	{
+		if (this->tracknum == this->numtracks) {
+			this->ready = true;
+			this->tracknum = 0;
+		} else {
+			this->tracknum++;
+		}
+	}
+
+	/** Whether the price is charged for this tile, which is one the station is charged for. */
+	bool Take() { const bool due = this->ready;
+		this->ready = false;
+		return due; }
+};
 void RemoveDockingTile(TileIndex t);
 void ClearDockingTilesCheckingNeighbours(TileIndex tile);
 

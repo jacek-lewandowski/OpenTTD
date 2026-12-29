@@ -52,13 +52,21 @@
 NewGrfDebugSpritePicker _newgrf_debug_sprite_picker = { SPM_NONE, nullptr, {} };
 
 /**
+ * The window number holds the index in its low bits and the feature above them.
+ * The index has to hold a tile of the largest map.
+ */
+static constexpr uint8_t INSPECT_INDEX_BITS = 2 * MAX_MAP_SIZE_BITS;
+static constexpr uint8_t INSPECT_FEATURE_BITS = 32 - INSPECT_INDEX_BITS;
+static_assert(to_underlying(GrfSpecFeature::FakeEnd) < 1U << INSPECT_FEATURE_BITS); // The highest value is what GrfSpecFeature::Invalid is cut to.
+
+/**
  * Get the feature index related to the window number.
  * @param window_number The window to get the feature index from.
  * @return the feature index
  */
 static inline uint GetFeatureIndex(uint window_number)
 {
-	return GB(window_number, 0, 24);
+	return GB(window_number, 0, INSPECT_INDEX_BITS);
 }
 
 /**
@@ -70,8 +78,9 @@ static inline uint GetFeatureIndex(uint window_number)
  */
 static inline uint GetInspectWindowNumber(GrfSpecFeature feature, uint index)
 {
-	assert((index >> 24) == 0);
-	return (to_underlying(feature) << 24) | index;
+	assert((index >> INSPECT_INDEX_BITS) == 0);
+	/* GrfSpecFeature::Invalid is cut to the feature bits and stays above every real feature. */
+	return (static_cast<uint>(to_underlying(feature)) << INSPECT_INDEX_BITS) | index;
 }
 
 static inline uint GetInspectWindowNumber(GrfSpecFeature feature, ConvertibleThroughBase auto index) { return GetInspectWindowNumber(feature, index.base()); }
@@ -229,7 +238,7 @@ struct NIFeature {
  */
 static inline GrfSpecFeature GetFeatureNum(uint window_number)
 {
-	return (GrfSpecFeature)GB(window_number, 24, 8);
+	return (GrfSpecFeature)GB(window_number, INSPECT_INDEX_BITS, INSPECT_FEATURE_BITS);
 }
 
 /**

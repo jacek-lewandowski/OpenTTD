@@ -67,6 +67,27 @@ struct MAPSChunkHandler : ChunkHandler {
 
 static constexpr uint MAP_SL_BUF_SIZE = MIN_MAP_SIZE * MIN_MAP_SIZE; ///< Buffer size for saving/loading the map array. Sized to the smallest map.
 
+/**
+ * Save a 16 bit value of every tile, big endian, as one block of bytes per buffer.
+ * @param get Returns the value of a tile.
+ */
+template <typename Tproc>
+static void SaveMapWords(Tproc get)
+{
+	std::array<uint8_t, MAP_SL_BUF_SIZE * sizeof(uint16_t)> buf;
+	uint size = Map::Size();
+
+	SlSetLength(static_cast<uint32_t>(size) * sizeof(uint16_t));
+	for (TileIndex i{}; i != size;) {
+		for (size_t j = 0; j != buf.size(); j += sizeof(uint16_t)) {
+			uint16_t value = get(Tile(i++));
+			buf[j] = GB(value, 8, 8);
+			buf[j + 1] = GB(value, 0, 8);
+		}
+		SlCopy<VarFileType::U8>(buf);
+	}
+}
+
 struct MAPTChunkHandler : ChunkHandler {
 	MAPTChunkHandler() : ChunkHandler("MAPT", ChunkType::Riff) {}
 
@@ -167,14 +188,7 @@ struct MAP2ChunkHandler : ChunkHandler {
 
 	void Save() const override
 	{
-		std::array<uint16_t, MAP_SL_BUF_SIZE> buf;
-		uint size = Map::Size();
-
-		SlSetLength(static_cast<uint32_t>(size) * sizeof(uint16_t));
-		for (TileIndex i{}; i != size;) {
-			for (auto &b : buf) b = Tile(i++).m2();
-			SlCopy<VarFileType::U16>(buf);
-		}
+		SaveMapWords([](Tile tile) { return tile.m2(); });
 	}
 };
 
@@ -343,14 +357,7 @@ struct MAP8ChunkHandler : ChunkHandler {
 
 	void Save() const override
 	{
-		std::array<uint16_t, MAP_SL_BUF_SIZE> buf;
-		uint size = Map::Size();
-
-		SlSetLength(static_cast<uint32_t>(size) * sizeof(uint16_t));
-		for (TileIndex i{}; i != size;) {
-			for (auto &b : buf) b = Tile(i++).m8();
-			SlCopy<VarFileType::U16>(buf);
-		}
+		SaveMapWords([](Tile tile) { return tile.m8(); });
 	}
 };
 

@@ -78,6 +78,7 @@ RoadBits CleanUpRoadBits(const TileIndex tile, RoadBits org_rb)
 
 					/* The conditionally connective ones */
 					case TileType::TunnelBridge:
+					case TileType::RampMouth:
 					case TileType::Station:
 					case TileType::Road:
 						if (IsNormalRoadTile(neighbour_tile)) {

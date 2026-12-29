@@ -18,10 +18,19 @@
 
 static constexpr int DIRECT_NEIGHBOUR_COST = 100;
 static constexpr int NODES_PER_REGION = 4;
-static constexpr int MAX_NUMBER_OF_NODES = 65536;
+static constexpr int MIN_NODE_LIMIT_CAP = 65536;
 
 static constexpr int NODE_LIST_HASH_BITS_OPEN = 12;
 static constexpr int NODE_LIST_HASH_BITS_CLOSED = 12;
+
+int GetShipRegionNodeLimit(uint map_size)
+{
+	/* We reserve 4 nodes (patches) per water region. The vast majority of water regions have 1 or 2 regions so this should be a pretty
+	 * safe limit. The limit is capped at one node per region of a 4096x4096 map, and at one node per region above that size:
+	 * a larger cap for smaller maps would change the routes there. */
+	const int regions = map_size / WATER_REGION_NUMBER_OF_TILES;
+	return std::min(regions * NODES_PER_REGION, std::max(regions, MIN_NODE_LIMIT_CAP));
+}
 
 /** Yapf Node Key that represents a single patch of interconnected water within a water region. */
 struct WaterRegionPatchKey {
@@ -184,10 +193,7 @@ public:
 	{
 		const WaterRegionPatchDesc start_water_region_patch = GetWaterRegionPatchInfo(start_tile);
 
-		/* We reserve 4 nodes (patches) per water region. The vast majority of water regions have 1 or 2 regions so this should be a pretty
-		 * safe limit. We cap the limit at 65536 which is at a region size of 16x16 is equivalent to one node per region for a 4096x4096 map. */
-		const int node_limit = std::min(static_cast<int>(Map::Size() * NODES_PER_REGION) / WATER_REGION_NUMBER_OF_TILES, MAX_NUMBER_OF_NODES);
-		YapfShipRegions pf(node_limit);
+		YapfShipRegions pf(GetShipRegionNodeLimit(Map::Size()));
 		pf.SetDestination(start_water_region_patch);
 
 		if (v->current_order.IsType(OT_GOTO_STATION)) {

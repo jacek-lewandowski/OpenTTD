@@ -1,0 +1,2 @@
+# Git Bash on the Windows runner does not run a script with CRLF line ends.
+fork/tools/build_errors.sh text eol=lf

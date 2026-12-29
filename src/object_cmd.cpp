@@ -48,7 +48,7 @@
 
 ObjectPool _object_pool("Object");
 INSTANTIATE_POOL_METHODS(Object)
-/* static */ std::array<uint16_t, NUM_OBJECTS> Object::counts;
+/* static */ std::array<uint32_t, NUM_OBJECTS> Object::counts;
 
 /**
  * Get the object associated with a tile.
@@ -260,7 +260,7 @@ CommandCost CmdBuildObject(DoCommandFlags flags, TileIndex tile, ObjectType type
 					}
 
 					/* However, the tile has to be clear of vehicles. */
-					cost.AddCost(EnsureNoVehicleOnGround(t));
+					cost.AddCost(EnsureNoVehicleOnGround(OnSurface(t)));
 				}
 			} else {
 				if (!allow_ground) return CommandCost(STR_ERROR_MUST_BE_BUILT_ON_WATER);
@@ -856,7 +856,7 @@ static bool TryBuildCoastLighthouse()
  * Try to build lighthouses along coasts.
  * @param amount The number of lighthouses to try to generate.
  */
-static void BuildCoastLighthouses(uint16_t amount)
+static void BuildCoastLighthouses(uint amount)
 {
 	for (uint j = amount; j != 0; j--) {
 		TryBuildCoastLighthouse();
@@ -879,6 +879,34 @@ static bool TryBuildTransmitter()
 		return true;
 	}
 	return false;
+}
+
+/**
+ * How many objects of one kind map generation tries to place on the current map.
+ * @param generate_amount The count for a 256x256 map.
+ * @param by_water Scale by the water at the borders, or by their length, instead of by the area.
+ * @param num_water_tiles The number of water tiles at the borders.
+ * @return The count for this map.
+ */
+uint ScaleObjectAmount(uint generate_amount, bool by_water, uint num_water_tiles)
+{
+	uint amount = generate_amount;
+
+	/* Scale by map size */
+	if (by_water && _settings_game.construction.freeform_edges) {
+		/* Maybe scale the object count by the amount of land at the borders.
+		 * The -6 is because the top borders are TileType::Void (-2) and all corners
+		 * are counted twice (-4).
+		 * Up to 4096 the 32-bit sum gives the unmodified game's counts, where it overflows too. */
+		const bool upstream_size = std::max(Map::SizeX(), Map::SizeY()) <= UPSTREAM_MAX_MAP_SIZE;
+		const uint scaled = upstream_size ? Map::ScaleBySize1D(amount * num_water_tiles) : Map::ScaleBySize1DWide(amount * num_water_tiles);
+		amount = scaled / (2 * Map::MaxY() + 2 * Map::MaxX() - 6);
+	} else if (by_water) {
+		amount = Map::ScaleBySize1D(amount);
+	} else {
+		amount = Map::ScaleBySize(amount);
+	}
+	return amount;
 }
 
 /**
@@ -908,19 +936,7 @@ void GenerateObjects()
 		/* Continue, if the object was never available till now or shall not be placed */
 		if (!spec.WasEverAvailable() || spec.generate_amount == 0) continue;
 
-		uint16_t amount = spec.generate_amount;
-
-		/* Scale by map size */
-		if (spec.flags.Test(ObjectFlag::ScaleByWater) && _settings_game.construction.freeform_edges) {
-			/* Maybe scale the object count by the amount of land at the borders.
-			 * The -6 is because the top borders are TileType::Void (-2) and all corners
-			 * are counted twice (-4). */
-			amount = Map::ScaleBySize1D(amount * num_water_tiles) / (2 * Map::MaxY() + 2 * Map::MaxX() - 6);
-		} else if (spec.flags.Test(ObjectFlag::ScaleByWater)) {
-			amount = Map::ScaleBySize1D(amount);
-		} else {
-			amount = Map::ScaleBySize(amount);
-		}
+		uint amount = ScaleObjectAmount(spec.generate_amount, spec.flags.Test(ObjectFlag::ScaleByWater), num_water_tiles);
 
 		/* Ready to place objects. */
 		switch (spec.Index()) {

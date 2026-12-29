@@ -636,6 +636,8 @@ EffectVehicle *CreateEffectVehicleAbove(int x, int y, int z, EffectVehicleType t
  */
 EffectVehicle *CreateEffectVehicleRel(const Vehicle *v, int x, int y, int z, EffectVehicleType type)
 {
+	/* Effects are drawn on the surface, where smoke, sparks or an explosion from below would come out of the ground. */
+	if (v->level != MapLevel::Surface) return nullptr;
 	return CreateEffectVehicle(v->x_pos + x, v->y_pos + y, v->z_pos + z, type);
 }
 

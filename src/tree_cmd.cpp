@@ -630,6 +630,10 @@ CommandCost CmdPlantTree(DoCommandFlags flags, TileIndex tile, TileIndex start_t
 				break;
 			}
 
+			case TileType::RampMouth:
+				msg = STR_ERROR_MUST_REMOVE_RAMP_FIRST;
+				break;
+
 			default:
 				msg = STR_ERROR_SITE_UNSUITABLE;
 				break;
@@ -969,17 +973,17 @@ static void TileLoop_Trees(TileIndex tile)
  * Decrement the tree tick counter.
  * The interval is scaled by map size to allow for the same density regardless of size.
  * Adjustment for map sizes below the standard 256 * 256 are handled earlier.
- * @return true if the counter was decremented past zero
+ * @param counter The counter, saved with the game.
+ * @param step What this tick takes from the counter; above 256 on maps larger than 4096 * 4096.
+ * @return How many times the counter passed zero, the number of trees to plant.
  */
-bool DecrementTreeCounter()
+uint DecrementTreeCounter(uint8_t &counter, uint step)
 {
-	/* Ensure _trees_tick_ctr can be decremented past zero only once for the largest map size. */
-	static_assert(2 * (MAX_MAP_SIZE_BITS - MIN_MAP_SIZE_BITS) - 4 <= std::numeric_limits<uint8_t>::digits);
+	uint passes = (step + UINT8_MAX - counter) / (UINT8_MAX + 1);
 
 	/* byte underflow */
-	uint8_t old_trees_tick_ctr = _trees_tick_ctr;
-	_trees_tick_ctr -= Map::ScaleBySize(1);
-	return old_trees_tick_ctr <= _trees_tick_ctr;
+	counter -= step;
+	return passes;
 }
 
 /**
@@ -1018,10 +1022,13 @@ void OnTick_Trees()
 		}
 	}
 
-	if (!DecrementTreeCounter() || _settings_game.construction.extra_tree_placement == ETP_SPREAD_RAINFOREST) return;
+	uint trees = DecrementTreeCounter(_trees_tick_ctr, Map::ScaleBySize(1));
+	if (_settings_game.construction.extra_tree_placement == ETP_SPREAD_RAINFOREST) return;
 
-	/* place a tree at a random spot */
-	PlantRandomTree(false);
+	/* place trees at random spots */
+	for (; trees > 0; trees--) {
+		PlantRandomTree(false);
+	}
 }
 
 void InitializeTrees()

@@ -11,8 +11,35 @@
 #define BLITTER_COMMON_HPP
 
 #include "base.hpp"
+#include "../core/bitmath_func.hpp"
 
 #include <utility>
+
+/** What a remap table does with four neighbouring pixels of a run. */
+enum class FourPixelRemap : uint8_t {
+	Differ,    ///< They are not alike, or one has no remap channel: each has to be drawn by itself.
+	AllDrawn,  ///< Every one is remapped to a colour.
+	NoneDrawn, ///< Every one is remapped to nothing.
+};
+
+/**
+ * Look four pixels up in a remap table, for the animating blitters that draw four pixels at once.
+ * @param src_n Remap channel (low byte) and brightness of the four pixels.
+ * @param remap The remap table.
+ * @param[out] remapped What the remap channels map to; not written when a pixel has none.
+ * @return What the four have in common.
+ */
+inline FourPixelRemap RemapFourPixels(const uint16_t *src_n, const uint8_t *remap, std::array<uint8_t, 4> &remapped)
+{
+	const uint m0 = GB(src_n[0], 0, 8), m1 = GB(src_n[1], 0, 8), m2 = GB(src_n[2], 0, 8), m3 = GB(src_n[3], 0, 8);
+	if (m0 == 0 || m1 == 0 || m2 == 0 || m3 == 0) return FourPixelRemap::Differ;
+
+	remapped = {remap[m0], remap[m1], remap[m2], remap[m3]};
+	/* Asked first, being the common case: the other order made 40bpp-anim a tenth slower here. */
+	if (remapped[0] != 0 && remapped[1] != 0 && remapped[2] != 0 && remapped[3] != 0) return FourPixelRemap::AllDrawn;
+	if ((remapped[0] | remapped[1] | remapped[2] | remapped[3]) == 0) return FourPixelRemap::NoneDrawn;
+	return FourPixelRemap::Differ;
+}
 
 template <typename SetPixelT>
 void Blitter::DrawLineGeneric(int x1, int y1, int x2, int y2, int screen_width, int screen_height, int width, int dash, SetPixelT set_pixel)

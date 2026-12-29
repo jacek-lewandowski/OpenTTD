@@ -826,6 +826,12 @@ public:
 	virtual void OnPlaceObject([[maybe_unused]] Point pt, [[maybe_unused]] TileIndex tile) {}
 
 	/**
+	 * The levels of the map the tool this window has armed works on. A tool that does not say otherwise shows
+	 * no selection and takes no click in a view of the underground.
+	 */
+	virtual MapLevels GetPlacementLevels() const { return MapLevel::Surface; }
+
+	/**
 	 * The user clicked on a vehicle while HT_VEHICLE has been set.
 	 * @param v clicked vehicle
 	 * @return true if the click is handled, false if it is ignored
@@ -1071,6 +1077,9 @@ enum class SpecialMouseMode : uint8_t {
 	Dragging, ///< Dragging mode (trees).
 };
 extern SpecialMouseMode _special_mouse_mode;
+
+/** The level of the viewport pointed at; fixed for the length of a drag. */
+MapLevel GetPlacementLevel();
 
 void SetFocusedWindow(Window *w);
 

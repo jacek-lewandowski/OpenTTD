@@ -21,6 +21,7 @@
 #include "newgrf_object.h"
 #include "genworld.h"
 #include "newgrf_spritegroup.h"
+#include "underground/ramp_mouth_map.h"
 #include "newgrf_text.h"
 #include "company_base.h"
 #include "error.h"
@@ -361,6 +362,11 @@ uint32_t GetTerrainType(TileIndex tile, TileContext context)
 					break;
 				}
 
+				case TileType::RampMouth:
+					if (_generating_world) goto genworld;
+					has_snow = HasRampMouthSnowOrDesert(tile);
+					break;
+
 				case TileType::TunnelBridge:
 					if (context == TileContext::OnBridge) {
 						has_snow = (GetBridgeHeight(tile) > GetSnowLine());
@@ -418,6 +424,16 @@ TileIndex GetNearbyTile(uint8_t parameter, TileIndex tile, bool signed_offsets, 
 }
 
 /**
+ * The type of a tile as add-ons are told it. They know no ramps: to them a mouth is the end of a tunnel, which it looks like.
+ * READ OUTSIDE: NewGRF add-ons get this number.
+ */
+TileType GetNewGRFTileType(TileIndex tile)
+{
+	const TileType type = GetTileType(tile);
+	return type == TileType::RampMouth ? TileType::TunnelBridge : type;
+}
+
+/**
  * Common part of station var 0x67, house var 0x62, indtile var 0x60, industry var 0x62, town var 0x60.
  *
  * @param tile the tile of interest.
@@ -426,7 +442,7 @@ TileIndex GetNearbyTile(uint8_t parameter, TileIndex tile, bool signed_offsets, 
  */
 uint32_t GetNearbyTileInformation(TileIndex tile, bool grf_version8)
 {
-	TileType tile_type = GetTileType(tile);
+	TileType tile_type = GetNewGRFTileType(tile);
 
 	/* Fake tile type for trees on shore */
 	if (IsTileType(tile, TileType::Trees) && GetTreeGround(tile) == TreeGround::Shore) tile_type = TileType::Water;

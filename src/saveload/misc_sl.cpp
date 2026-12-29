@@ -24,6 +24,7 @@
 #include "../fios.h"
 #include "../timer/timer.h"
 #include "../timer/timer_game_tick.h"
+#include "../underground/underground_view.h"
 
 #include "../safeguards.h"
 
@@ -48,8 +49,10 @@ void SaveViewportBeforeSaveGame()
 		_saved_scrollpos_y = INT_MAX;
 		_saved_scrollpos_zoom = ZoomLevel::End;
 	} else {
-		_saved_scrollpos_x = w->viewport->scrollpos_x;
-		_saved_scrollpos_y = w->viewport->scrollpos_y;
+		/* The game is saved as seen from the surface, where a loaded game starts. */
+		const Point scroll = ScrollPositionForLevel(*w->viewport, MapLevel::Surface);
+		_saved_scrollpos_x = scroll.x;
+		_saved_scrollpos_y = scroll.y;
 		_saved_scrollpos_zoom = w->viewport->zoom;
 	}
 }

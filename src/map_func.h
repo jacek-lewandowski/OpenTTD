@@ -15,6 +15,10 @@
 #include "map_type.h"
 #include "direction_func.h"
 
+#if defined(_M_X64) || defined(_M_IX86)
+#include <xmmintrin.h>
+#endif
+
 /**
  * Wrapper class to abstract away the way the tiles are stored. It is
  * intended to be used to access the "map" data of a single tile.
@@ -57,6 +61,23 @@ private:
 	TileIndex tile; ///< The tile to access the map data for.
 
 public:
+	/**
+	 * Ask the processor to load the basic data of a tile that is going to be read soon. Changes nothing else.
+	 * Forced inline: GCC drops calls to a function whose only effect is a prefetch.
+	 * @param tile The tile; it must be on the map.
+	 */
+#if defined(__GNUC__) || defined(__clang__)
+	__attribute__((always_inline))
+#endif
+	static inline void Prefetch([[maybe_unused]] TileIndex tile)
+	{
+#if defined(__GNUC__) || defined(__clang__)
+		__builtin_prefetch(&base_tiles[tile.base()]);
+#elif defined(_M_X64) || defined(_M_IX86)
+		_mm_prefetch(reinterpret_cast<const char *>(&base_tiles[tile.base()]), _MM_HINT_T0);
+#endif
+	}
+
 	/**
 	 * Create the tile wrapper for the given tile.
 	 * @param tile The tile to access the map for.
@@ -232,6 +253,7 @@ private:
 	static uint initial_land_count; ///< Initial number of land tiles on the map.
 
 public:
+	static bool IsValidSize(uint size_x, uint size_y);
 	static void Allocate(uint size_x, uint size_y);
 	static void CountLandTiles();
 
@@ -347,6 +369,17 @@ public:
 		 * Note, not actually taking the full circumference into account,
 		 * just half of it. */
 		return CeilDiv((n << Map::LogX()) + (n << Map::LogY()), 1 << 9);
+	}
+
+	/**
+	 * #ScaleBySize1D for a count too large for its 32-bit sum.
+	 *
+	 * @param n Value to scale
+	 * @return Scaled value, rounded up
+	 */
+	static inline uint ScaleBySize1DWide(uint n)
+	{
+		return static_cast<uint>(((static_cast<uint64_t>(n) << Map::LogX()) + (static_cast<uint64_t>(n) << Map::LogY()) + (1 << 9) - 1) >> 9);
 	}
 
 	/**

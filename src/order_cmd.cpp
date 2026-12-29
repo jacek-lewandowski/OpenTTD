@@ -2122,8 +2122,7 @@ bool ProcessOrders(Vehicle *v)
 
 	/* Check if we've reached a 'via' destination. */
 	if (((v->current_order.IsType(OT_GOTO_STATION) && v->current_order.GetNonStopType().Test(OrderNonStopFlag::GoVia)) || v->current_order.IsType(OT_GOTO_WAYPOINT)) &&
-			IsTileType(moving_front->tile, TileType::Station) &&
-			v->current_order.GetDestination() == GetStationIndex(moving_front->tile)) {
+			v->current_order.GetDestination() == GetStationIndexAt(moving_front->GetLocation())) {
 		v->DeleteUnreachedImplicitOrders();
 		/* We set the last visited station here because we do not want
 		 * the train to stop at this 'via' station if the next order

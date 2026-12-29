@@ -22,6 +22,7 @@
 #include "timer/timer_game_calendar.h"
 #include "timer/timer_game_economy.h"
 #include "town_type.h"
+#include "underground/underground_type.h"
 #include "vehicle_type.h"
 
 /**
@@ -142,6 +143,7 @@ struct NewsItem {
 
 	NewsReference ref1; ///< Reference 1 to some object: Used for a possible viewport, scrolling after clicking on the news, and for deleting the news when the object is deleted.
 	NewsReference ref2; ///< Reference 2 to some object: Used for scrolling after clicking on the news, and for deleting the news when the object is deleted.
+	MapLevel level = MapLevel::Surface; ///< Level of the place a tile reference shows.
 
 	std::unique_ptr<NewsAllocatedData> data; ///< Custom data for the news item that will be deallocated (deleted) when the news item has reached its end.
 

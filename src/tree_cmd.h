@@ -13,6 +13,7 @@
 #include "command_type.h"
 
 void PlaceTree(TileIndex tile, uint32_t r, bool keep_density = false);
+uint DecrementTreeCounter(uint8_t &counter, uint step);
 
 CommandCost CmdPlantTree(DoCommandFlags flags, TileIndex tile, TileIndex start_tile, uint8_t tree_to_plant, bool diagonal);
 

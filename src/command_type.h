@@ -380,6 +380,25 @@ enum class Commands : uint8_t {
 	UpdateLeagueTableElementScore, ///< update the score of a league table element
 	RemoveLeagueTableElement, ///< remove a league table element
 
+	BuildUndergroundRail, ///< build an underground piece of rail
+	RemoveUndergroundRail, ///< remove an underground piece of rail
+	BuildUndergroundRailLong, ///< build a stretch of underground rail
+	RemoveUndergroundRailLong, ///< remove a stretch of underground rail
+	ConvertUndergroundRail, ///< convert underground rail to another type
+	ClearUndergroundArea, ///< remove what is underground in an area
+	BuildRamp, ///< build a ramp from the surface to the underground
+	BuildUndergroundRoad, ///< build an underground piece of road or tramway
+	RemoveUndergroundRoad, ///< remove an underground piece of road or tramway
+	BuildUndergroundRoadLong, ///< build a stretch of underground road or tramway
+	RemoveUndergroundRoadLong, ///< remove a stretch of underground road or tramway
+	ConvertUndergroundRoad, ///< convert underground road or tramway to another type
+	BuildUndergroundSignal, ///< build or change an underground signal
+	RemoveUndergroundSignal, ///< remove an underground signal
+	BuildUndergroundSignalLong, ///< add underground signals along a track (by dragging)
+	RemoveUndergroundSignalLong, ///< remove underground signals along a track (by dragging)
+	BuildUndergroundRailStation, ///< build platforms of a rail station underground
+	RemoveFromUndergroundRailStation, ///< remove platforms of a rail station underground
+
 	End, ///< @important Must ALWAYS be on the end of this list!! (period)
 };
 

@@ -1,15 +1,19 @@
 add_test_files(
     alternating_iterator.cpp
     bitmath_func.cpp
+    blitter_anim.cpp
     enum_over_optimisation.cpp
     flatset_type.cpp
     history_func.cpp
     landscape_partial_pixel_z.cpp
+    large_maps.cpp
+    lzma_save_filter.cpp
     math_func.cpp
     mock_environment.h
     mock_fontcache.h
     mock_spritecache.cpp
     mock_spritecache.h
+    network_join.cpp
     overflowsafe_type.cpp
     string_builder.cpp
     string_consumer.cpp
@@ -20,5 +24,50 @@ add_test_files(
     test_script_admin.cpp
     test_window_desc.cpp
     tilearea.cpp
+    underground_apart.cpp
+    underground_block.cpp
+    underground_company.cpp
+    underground_console.cpp
+    underground_crash.cpp
+    underground_flat.cpp
+    underground_game_util.h
+    underground_level.cpp
+    underground_line_cases.cpp
+    underground_line_util.h
+    underground_mouth.cpp
+    underground_pbs.cpp
+    underground_net_util.h
+    underground_ramp.cpp
+    underground_readers.cpp
+    underground_remove.cpp
+    underground_reserve.cpp
+    underground_road.cpp
+    underground_road_play.cpp
+    underground_save.cpp
+    underground_save_util.h
+    underground_step.cpp
+    underground_scenes.cpp
+    underground_search.cpp
+    underground_signal.cpp
+    underground_station.cpp
+    underground_station_cmd.cpp
+    underground_station_gui.cpp
+    underground_station_mixed.cpp
+    underground_station_names.cpp
+    underground_station_search.cpp
+    underground_station_train.cpp
+    underground_station_view.cpp
+    underground_station_util.h
+    underground_store.cpp
+    underground_test_util.h
+    underground_tools.cpp
+    underground_track.cpp
+    underground_train.cpp
+    underground_train_util.h
+    underground_train_view.cpp
+    underground_vehicle_save.cpp
+    underground_view.cpp
+    underground_view_util.h
     utf8.cpp
+    windows_names.cpp
 )

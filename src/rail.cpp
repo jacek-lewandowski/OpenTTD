@@ -10,6 +10,7 @@
 #include "stdafx.h"
 #include "station_map.h"
 #include "tunnelbridge_map.h"
+#include "underground/underground_ramp.h"
 #include "timer/timer_game_calendar.h"
 #include "company_func.h"
 #include "company_base.h"
@@ -54,6 +55,12 @@ RailType GetTileRailType(Tile tile)
 		case TileType::TunnelBridge:
 			if (GetTunnelBridgeTransportType(tile) == TransportType::Rail) return GetRailType(tile);
 			break;
+
+		case TileType::RampMouth: {
+			const UndergroundPiece *piece = GetRampPiece(TileIndex(tile));
+			if (piece != nullptr && piece->rail.tracks.Any()) return piece->rail.type;
+			break;
+		}
 
 		default:
 			break;

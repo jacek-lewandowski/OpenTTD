@@ -478,6 +478,12 @@ struct ChunkHandler {
 	virtual void Save() const { NOT_REACHED(); }
 
 	/**
+	 * Whether this savegame gets the chunk at all.
+	 * @return \c false to leave the chunk out, header included.
+	 */
+	virtual bool ShouldSave() const { return true; }
+
+	/**
 	 * Load the chunk.
 	 * Must be overridden.
 	 */

@@ -61,6 +61,9 @@
 #include "../timer/timer_game_economy.h"
 #include "../timer/timer_game_tick.h"
 #include "../picker_func.h"
+#include "../underground/underground_map.h"
+#include "../underground/underground_ramp.h"
+#include "../underground/underground_station.h"
 
 #include "saveload_error.hpp"
 #include "saveload_func.h"
@@ -508,7 +511,8 @@ static GroundVehicleFlags FixVehicleInclination(Vehicle *v, Direction dir)
 static void CheckGroundVehiclesAtCorrectZ()
 {
 	for (Vehicle *v : Vehicle::Iterate()) {
-		if (v->IsGroundVehicle()) {
+		/* Below, the surface says nothing of the height; AreVehiclesOnTheirLevel has asked the pieces. */
+		if (v->IsGroundVehicle() && v->level == MapLevel::Surface) {
 			/*
 			 * Either the vehicle is not actually on the given tile, i.e. it is
 			 * in the wormhole of a bridge or a tunnel, or the Z-coordinate must
@@ -556,6 +560,13 @@ static void StartScripts()
  */
 bool AfterLoadGame()
 {
+	/* Only a newer release of this fork writes what this one has no commands for. */
+	if (!IsUndergroundSupported()) SlError(STR_GAME_SAVELOAD_ERROR_TOO_NEW_SAVEGAME);
+	if (!AreUndergroundStationsSound()) SlErrorCorrupt("Invalid underground station");
+	if (!AreRampsWhole()) SlErrorCorrupt("Invalid underground ramp");
+	if (!AreUndergroundRoadTypesInPlace()) SlErrorCorrupt("Invalid underground road type");
+	if (!AreVehiclesOnTheirLevel()) SlErrorCorrupt("Invalid underground vehicle");
+
 	SetSignalHandlers();
 
 	extern TileIndex _cur_tileloop_tile; // From landscape.cpp.
@@ -928,6 +939,9 @@ bool AfterLoadGame()
 			}
 		}
 	}
+
+	/* The spread of a station gets its map tiles below, and its platforms underground here. */
+	RebuildUndergroundStationAreas();
 
 	for (const auto t : Map::Iterate()) {
 		switch (GetTileType(t)) {

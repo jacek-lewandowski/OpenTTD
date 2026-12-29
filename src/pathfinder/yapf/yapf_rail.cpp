@@ -14,6 +14,7 @@
 #include "yapf_node_rail.hpp"
 #include "yapf_costrail.hpp"
 #include "yapf_destrail.hpp"
+#include "yapf_rail_levels.h"
 #include "../../viewport_func.h"
 #include "../../newgrf_station.h"
 
@@ -257,6 +258,7 @@ public:
 		if (follower.Follow(old_node.GetLastTile(), old_node.GetLastTrackdir())) {
 			Yapf().AddMultipleNodes(&old_node, follower);
 		}
+		if (follower.at_mouth) Yapf().MeetMouth(follower, follower.new_tile);
 	}
 
 	/** @copydoc CYapfBaseT::TransportTypeCharFunc */
@@ -278,11 +280,13 @@ public:
 		 * depot orders and you do not disable automatic servicing.
 		 */
 		if (max_penalty != 0) pf1.DisableCache(true);
+		pf1.hands_over = true;
 		FindDepotData result1 = pf1.FindNearestDepotTwoWay(v, t1, td1, t2, td2, max_penalty, reverse_penalty);
 
 		if (IsVisibleSeverity(Facility::Desync, Severity::Warning)) {
 			Tpf pf2;
 			pf2.DisableCache(true);
+			pf2.hands_over = true;
 			FindDepotData result2 = pf2.FindNearestDepotTwoWay(v, t1, td1, t2, td2, max_penalty, reverse_penalty);
 			if (result1.tile != result2.tile || (result1.reverse != result2.reverse)) {
 				Debug(Facility::Desync, Severity::Warning, "warning: FindNearestDepotTwoWay cache mismatch: {} vs {}",
@@ -291,6 +295,8 @@ public:
 				DumpState(pf1, pf2);
 			}
 		}
+
+		if (pf1.handed_over) return YapfLevelsFindNearestDepot(v, OnSurface(t1), td1, OnSurface(t2), td2, max_penalty, reverse_penalty);
 
 		return result1;
 	}
@@ -344,6 +350,7 @@ public:
 		if (follower.Follow(old_node.GetLastTile(), old_node.GetLastTrackdir()) && follower.MaskReservedTracks()) {
 			Yapf().AddMultipleNodes(&old_node, follower);
 		}
+		if (follower.at_mouth) Yapf().MeetMouth(follower, follower.new_tile);
 	}
 
 	/** @copydoc CYapfBaseT::TransportTypeCharFunc */
@@ -356,6 +363,7 @@ public:
 	{
 		/* Create pathfinder instance */
 		Tpf pf1;
+		pf1.hands_over = true;
 		bool result1;
 		if (!IsVisibleSeverity(Facility::Desync, Severity::Warning)) {
 			result1 = pf1.FindNearestSafeTile(v, t1, td, override_railtype, false);
@@ -363,12 +371,15 @@ public:
 			bool result2 = pf1.FindNearestSafeTile(v, t1, td, override_railtype, true);
 			Tpf pf2;
 			pf2.DisableCache(true);
+			pf2.hands_over = true;
 			result1 = pf2.FindNearestSafeTile(v, t1, td, override_railtype, false);
 			if (result1 != result2) {
 				Debug(Facility::Desync, Severity::Warning, "warning: FindSafeTile cache mismatch: {} vs {}", result2 ? "T" : "F", result1 ? "T" : "F");
 				DumpState(pf1, pf2);
 			}
 		}
+
+		if (pf1.handed_over) return YapfLevelsFindNearestSafeTile(v, OnSurface(t1), td, override_railtype);
 
 		return result1;
 	}
@@ -422,6 +433,7 @@ public:
 		if (follower.Follow(old_node.GetLastTile(), old_node.GetLastTrackdir())) {
 			Yapf().AddMultipleNodes(&old_node, follower);
 		}
+		if (follower.at_mouth) Yapf().MeetMouth(follower, follower.new_tile);
 	}
 
 	/** @copydoc CYapfBaseT::TransportTypeCharFunc */
@@ -437,17 +449,22 @@ public:
 		Trackdir result1;
 
 		if (!IsVisibleSeverity(Facility::Desync, Severity::Warning)) {
+			pf1.hands_over = true;
 			result1 = pf1.ChooseRailTrack(v, tile, enterdir, tracks, path_found, reserve_track, target, dest);
 		} else {
+			pf1.hands_over = true;
 			result1 = pf1.ChooseRailTrack(v, tile, enterdir, tracks, path_found, false, nullptr, nullptr);
 			Tpf pf2;
 			pf2.DisableCache(true);
+			pf2.hands_over = true;
 			Trackdir result2 = pf2.ChooseRailTrack(v, tile, enterdir, tracks, path_found, reserve_track, target, dest);
 			if (result1 != result2) {
 				Debug(Facility::Desync, Severity::Warning, "warning: ChooseRailTrack cache mismatch: {} vs {}", result1, result2);
 				DumpState(pf1, pf2);
 			}
 		}
+
+		if (pf1.handed_over) return YapfLevelsChooseRailTrack(v, path_found, reserve_track, target, dest);
 
 		return result1;
 	}
@@ -459,12 +476,18 @@ public:
 
 		/* set origin and destination nodes */
 		PBSTileInfo origin = FollowTrainReservation(v);
+		/* A search that starts below is one over both levels from the start. */
+		if (origin.level != MapLevel::Surface) {
+			Yapf().handed_over = true;
+			return Trackdir::Invalid;
+		}
 		Yapf().SetOrigin(origin.tile, origin.trackdir, INVALID_TILE, Trackdir::Invalid, 1);
 		Yapf().SetTreatFirstRedTwoWaySignalAsEOL(true);
 		Yapf().SetDestination(v);
 
 		/* find the best path */
 		path_found = Yapf().FindPath(v);
+		if (Yapf().handed_over) return Trackdir::Invalid;
 
 		/* if path not found - return Trackdir::Invalid */
 		Trackdir next_trackdir = Trackdir::Invalid;
@@ -505,17 +528,21 @@ public:
 	static bool stCheckReverseTrain(const Train *v, TileIndex t1, Trackdir td1, TileIndex t2, Trackdir td2, int reverse_penalty)
 	{
 		Tpf pf1;
+		pf1.hands_over = true;
 		bool result1 = pf1.CheckReverseTrain(v, t1, td1, t2, td2, reverse_penalty);
 
 		if (IsVisibleSeverity(Facility::Desync, Severity::Warning)) {
 			Tpf pf2;
 			pf2.DisableCache(true);
+			pf2.hands_over = true;
 			bool result2 = pf2.CheckReverseTrain(v, t1, td1, t2, td2, reverse_penalty);
 			if (result1 != result2) {
 				Debug(Facility::Desync, Severity::Warning, "warning: CheckReverseTrain cache mismatch: {} vs {}", result1 ? "T" : "F", result2 ? "T" : "F");
 				DumpState(pf1, pf2);
 			}
 		}
+
+		if (pf1.handed_over) return YapfLevelsCheckReverse(v, OnSurface(t1), td1, OnSurface(t2), td2, reverse_penalty);
 
 		return result1;
 	}
@@ -660,6 +687,11 @@ bool YapfTrainCheckReverse(const Train *v)
 	/* slightly hackish: If the pathfinders finds a path, the cost of the first node is tested to distinguish between forward- and reverse-path. */
 	if (reverse_penalty == 0) reverse_penalty = 1;
 
+	/* A search that starts below, at either end, is one over both levels from the start. */
+	if (moving_front->level != MapLevel::Surface || moving_back->level != MapLevel::Surface) {
+		return YapfLevelsCheckReverse(v, {moving_front->level, tile}, td, {moving_back->level, tile_rev}, td_rev, reverse_penalty);
+	}
+
 	bool reverse = _settings_game.pf.forbid_90_deg
 		? CYapfRailNo90::stCheckReverseTrain(v, tile, td, tile_rev, td_rev, reverse_penalty)
 		: CYapfRail::stCheckReverseTrain(v, tile, td, tile_rev, td_rev, reverse_penalty);
@@ -675,6 +707,11 @@ FindDepotData YapfTrainFindNearestDepot(const Train *v, int max_penalty)
 	TileIndex last_tile = moving_back->tile;
 	Trackdir td_rev = ReverseTrackdir(moving_back->GetVehicleTrackdir());
 
+	/* As for turning round: from below, the search over both levels. The reserved path may end below as well. */
+	if (origin.level != MapLevel::Surface || moving_back->level != MapLevel::Surface) {
+		return YapfLevelsFindNearestDepot(v, origin.GetLocation(), origin.trackdir, moving_back->GetLocation(), td_rev, max_penalty, YAPF_INFINITE_PENALTY);
+	}
+
 	return _settings_game.pf.forbid_90_deg
 		? CYapfAnyDepotRailNo90::stFindNearestDepotTwoWay(v, origin.tile, origin.trackdir, last_tile, td_rev, max_penalty, YAPF_INFINITE_PENALTY)
 		: CYapfAnyDepotRail::stFindNearestDepotTwoWay(v, origin.tile, origin.trackdir, last_tile, td_rev, max_penalty, YAPF_INFINITE_PENALTY);
@@ -686,6 +723,9 @@ bool YapfTrainFindNearestSafeTile(const Train *v, TileIndex tile, Trackdir td, b
 		? CYapfAnySafeTileRailNo90::stFindNearestSafeTile(v, tile, td, override_railtype)
 		: CYapfAnySafeTileRail::stFindNearestSafeTile(v, tile, td, override_railtype);
 }
+
+/* The searches over both levels use what is defined above, and the surface searches declare what they call. */
+#include "yapf_rail_levels.hpp"
 
 /** if any track changes, this counter is incremented - that will invalidate segment cost cache */
 int CSegmentCostCacheBase::s_rail_change_counter = 0;

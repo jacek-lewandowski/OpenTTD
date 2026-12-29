@@ -31,8 +31,11 @@
 #include "company_gui.h"
 #include "object_map.h"
 #include "rail_cmd.h"
+#include "underground/ramp_mouth_map.h"
+#include "underground/underground_ramp.h"
 #include "landscape_cmd.h"
 
+#include "underground/rail_location.h"
 #include "table/strings.h"
 #include "table/railtypes.h"
 #include "table/track_land.h"
@@ -45,18 +48,6 @@ typedef std::vector<Train *> TrainList;
 RailTypeInfo _railtypes[RAILTYPE_END];
 std::vector<RailType> _sorted_railtypes; ///< Sorted list of rail types.
 RailTypes _railtypes_hidden_mask;
-
-/** Enum holding the signal offset in the sprite sheet according to the side it is representing. */
-enum SignalOffsets {
-	SIGNAL_TO_SOUTHWEST,
-	SIGNAL_TO_NORTHEAST,
-	SIGNAL_TO_SOUTHEAST,
-	SIGNAL_TO_NORTHWEST,
-	SIGNAL_TO_EAST,
-	SIGNAL_TO_WEST,
-	SIGNAL_TO_SOUTH,
-	SIGNAL_TO_NORTH,
-};
 
 /**
  * Reset all rail type information to its default values.
@@ -228,7 +219,7 @@ static constexpr NonSteepSlopeIndexArray<uint8_t> _track_sloped_sprites = {
  */
 static CommandCost EnsureNoTrainOnTrack(TileIndex tile, Track track)
 {
-	return EnsureNoTrainOnTrackBits(tile, track);
+	return EnsureNoTrainOnTrackBits(OnSurface(tile), track);
 }
 
 /**
@@ -500,7 +491,7 @@ CommandCost CmdBuildSingleRail(DoCommandFlags flags, TileIndex tile, RailType ra
 				if (ret.Failed()) return ret;
 			}
 
-			CommandCost ret = EnsureNoVehicleOnGround(tile);
+			CommandCost ret = EnsureNoVehicleOnGround(OnSurface(tile));
 			if (ret.Failed()) return ret;
 
 			if (IsNormalRoad(tile)) {
@@ -596,7 +587,7 @@ CommandCost CmdBuildSingleRail(DoCommandFlags flags, TileIndex tile, RailType ra
 
 	if (flags.Test(DoCommandFlag::Execute)) {
 		MarkTileDirtyByTile(tile);
-		AddTrackToSignalBuffer(tile, track, _current_company);
+		AddTrackToSignalBuffer(OnSurface(tile), track, _current_company);
 		YapfNotifyTrackLayoutChange(tile, track);
 	}
 
@@ -636,7 +627,7 @@ CommandCost CmdRemoveSingleRail(DoCommandFlags flags, TileIndex tile, Track trac
 			}
 
 			if (!flags.Test(DoCommandFlag::Bankrupt)) {
-				CommandCost ret = EnsureNoVehicleOnGround(tile);
+				CommandCost ret = EnsureNoVehicleOnGround(OnSurface(tile));
 				if (ret.Failed()) return ret;
 			}
 
@@ -734,12 +725,12 @@ CommandCost CmdRemoveSingleRail(DoCommandFlags flags, TileIndex tile, Track trac
 			 * are removing one of these pieces, we'll need to update signals for
 			 * both directions explicitly, as after the track is removed it won't
 			 * 'connect' with the other piece. */
-			AddTrackToSignalBuffer(tile, Track::X, owner);
-			AddTrackToSignalBuffer(tile, Track::Y, owner);
+			AddTrackToSignalBuffer(OnSurface(tile), Track::X, owner);
+			AddTrackToSignalBuffer(OnSurface(tile), Track::Y, owner);
 			YapfNotifyTrackLayoutChange(tile, Track::X);
 			YapfNotifyTrackLayoutChange(tile, Track::Y);
 		} else {
-			AddTrackToSignalBuffer(tile, track, owner);
+			AddTrackToSignalBuffer(OnSurface(tile), track, owner);
 			YapfNotifyTrackLayoutChange(tile, track);
 		}
 
@@ -803,7 +794,7 @@ bool FloodHalftile(TileIndex t)
 }
 
 /** Tile deltas for each trackdir. */
-static const TrackdirIndexArray<TileIndexDiffC> _trackdelta{{{
+const TrackdirIndexArray<TileIndexDiffC> _trackdelta{{{
 	{ -1,  0 }, {  0,  1 }, { -1,  0 }, {  0,  1 }, {  1,  0 }, {  0,  1 },
 	{  0,  0 },
 	{  0,  0 },
@@ -818,12 +809,12 @@ static const TrackdirIndexArray<TileIndexDiffC> _trackdelta{{{
  * @param trackdir the trackdir.
  * @return The other trackdir.
  */
-static Trackdir GetOtherTrackdir(Trackdir trackdir)
+Trackdir GetOtherTrackdir(Trackdir trackdir)
 {
 	return static_cast<Trackdir>(to_underlying(trackdir) ^ 1);
 }
 
-static CommandCost ValidateAutoDrag(Trackdir *trackdir, TileIndex start, TileIndex end)
+CommandCost ValidateAutoDrag(Trackdir *trackdir, TileIndex start, TileIndex end)
 {
 	int x = TileX(start);
 	int y = TileY(start);
@@ -971,6 +962,7 @@ CommandCost CmdBuildTrainDepot(DoCommandFlags flags, TileIndex tile, RailType ra
 {
 	/* check railtype and valid direction for depot (0 through 3), 4 in total */
 	if (!ValParamRailType(railtype) || !IsValidDiagDirection(dir)) return CMD_ERROR;
+	if (IsRampMouthTile(tile)) return CommandCost(STR_ERROR_MUST_REMOVE_RAMP_FIRST);
 
 	Slope tileh = GetTileSlope(tile);
 
@@ -999,7 +991,7 @@ CommandCost CmdBuildTrainDepot(DoCommandFlags flags, TileIndex tile, RailType ra
 		DiagDirection old_dir = GetRailDepotDirection(tile);
 		if (dir == old_dir) return CommandCost();
 
-		ret = EnsureNoVehicleOnGround(tile);
+		ret = EnsureNoVehicleOnGround(OnSurface(tile));
 		if (ret.Failed()) return ret;
 
 		if (HasDepotReservation(tile)) {
@@ -1038,7 +1030,7 @@ CommandCost CmdBuildTrainDepot(DoCommandFlags flags, TileIndex tile, RailType ra
 		}
 
 		MarkTileDirtyByTile(tile);
-		AddSideToSignalBuffer(tile, DiagDirection::Invalid, _current_company);
+		AddSideToSignalBuffer(OnSurface(tile), DiagDirection::Invalid, _current_company);
 		YapfNotifyTrackLayoutChange(tile, DiagDirToDiagTrack(dir));
 
 		if (v != nullptr) TryPathReserve(v, true);
@@ -1197,16 +1189,16 @@ CommandCost CmdBuildSingleSignal(DoCommandFlags flags, TileIndex tile, Track tra
 		if (IsPbsSignal(sigtype)) {
 			/* PBS signals should show red unless they are on reserved tiles without a train. */
 			uint mask = GetPresentSignals(tile) & SignalOnTrack(track);
-			SetSignalStates(tile, (GetSignalStates(tile) & ~mask) | ((GetRailReservationTrackBits(tile).Test(track) && EnsureNoVehicleOnGround(tile).Succeeded() ? UINT_MAX : 0) & mask));
+			SetSignalStates(tile, (GetSignalStates(tile) & ~mask) | ((GetRailReservationTrackBits(tile).Test(track) && EnsureNoVehicleOnGround(OnSurface(tile)).Succeeded() ? UINT_MAX : 0) & mask));
 		}
 		MarkTileDirtyByTile(tile);
-		AddTrackToSignalBuffer(tile, track, _current_company);
+		AddTrackToSignalBuffer(OnSurface(tile), track, _current_company);
 		YapfNotifyTrackLayoutChange(tile, track);
 		if (v != nullptr && v->track != Track::Depot) {
 			Train *moving_front = v->GetMovingFront();
 			/* Extend the train's path if it's not stopped or loading, or not at a safe position. */
 			if (!((v->vehstatus.Test(VehState::Stopped) && v->cur_speed == 0) || v->current_order.IsType(OT_LOADING)) ||
-					!IsSafeWaitingPosition(v, moving_front->tile, moving_front->GetVehicleTrackdir(), true, _settings_game.pf.forbid_90_deg)) {
+					!IsSafeWaitingPosition(v, moving_front->GetLocation(), moving_front->GetVehicleTrackdir(), true, _settings_game.pf.forbid_90_deg)) {
 				TryPathReserve(v, true);
 			}
 		}
@@ -1503,7 +1495,8 @@ CommandCost CmdRemoveSingleSignal(DoCommandFlags flags, TileIndex tile, Track tr
 			for (int i = 0; v == nullptr && i < 2; i++, td = ReverseTrackdir(td)) {
 				/* Only test the active signal side. */
 				if (!HasSignalOnTrackdir(tile, ReverseTrackdir(td))) continue;
-				TileIndex next = TileAddByDiagDir(tile, TrackdirToExitdir(td));
+				/* The path may end in a ramp mouth, whose reservation lies on its piece below. */
+				const MapLocation next = RailStep(OnSurface(tile), TrackdirToExitdir(td));
 				TrackBits tracks = TrackdirBitsToTrackBits(TrackdirReachesTrackdirs(td));
 				if (HasReservedTracks(next, tracks)) {
 					v = GetTrainForReservation(next, TrackBitsToTrack(GetReservedTrackbits(next) & tracks));
@@ -1522,7 +1515,7 @@ CommandCost CmdRemoveSingleSignal(DoCommandFlags flags, TileIndex tile, Track tr
 			SetSignalVariant(tile, Track::Invalid, SignalVariant::Electric); // remove any possible semaphores
 		}
 
-		AddTrackToSignalBuffer(tile, track, GetTileOwner(tile));
+		AddTrackToSignalBuffer(OnSurface(tile), track, GetTileOwner(tile));
 		YapfNotifyTrackLayoutChange(tile, track);
 		if (v != nullptr) TryPathReserve(v, false);
 
@@ -1592,6 +1585,17 @@ CommandCost CmdConvertRail(DoCommandFlags flags, TileIndex tile, TileIndex area_
 			case TileType::TunnelBridge:
 				if (GetTunnelBridgeTransportType(cur_tile) != TransportType::Rail) continue;
 				break;
+			case TileType::RampMouth: {
+				/* As at a tunnel mouth, converting here converts all of the ramp. */
+				CommandCost ret = ConvertRamp(cur_tile, flags, totype);
+				if (ret.Succeeded()) {
+					found_convertible_track = true;
+					cost.AddCost(ret.GetCost());
+				} else if (ret.GetErrorMessage() != STR_ERROR_NO_SUITABLE_RAILROAD_TRACK) {
+					error = std::move(ret);
+				}
+				continue;
+			}
 			default: continue;
 		}
 
@@ -1614,7 +1618,7 @@ CommandCost CmdConvertRail(DoCommandFlags flags, TileIndex tile, TileIndex area_
 		 * Tunnels and bridges have special check later */
 		if (tt != TileType::TunnelBridge) {
 			if (!IsCompatibleRail(type, totype)) {
-				ret = IsPlainRailTile(cur_tile) ? EnsureNoTrainOnTrackBits(cur_tile, GetTrackBits(cur_tile)) : EnsureNoVehicleOnGround(cur_tile);
+				ret = IsPlainRailTile(cur_tile) ? EnsureNoTrainOnTrackBits(OnSurface(cur_tile), GetTrackBits(cur_tile)) : EnsureNoVehicleOnGround(OnSurface(cur_tile));
 				if (ret.Failed()) {
 					error = std::move(ret);
 					continue;
@@ -1647,7 +1651,7 @@ CommandCost CmdConvertRail(DoCommandFlags flags, TileIndex tile, TileIndex area_
 				SetRailType(cur_tile, totype);
 				MarkTileDirtyByTile(cur_tile);
 				/* update power of train on this tile */
-				for (Vehicle *v : VehiclesOnTile(cur_tile)) {
+				for (Vehicle *v : VehiclesOnTile(OnSurface(cur_tile))) {
 					if (v->type == VehicleType::Train) include(affected_trains, Train::From(v)->First());
 				}
 			}
@@ -1722,10 +1726,10 @@ CommandCost CmdConvertRail(DoCommandFlags flags, TileIndex tile, TileIndex area_
 					SetRailType(cur_tile, totype);
 					SetRailType(endtile, totype);
 
-					for (Vehicle *v : VehiclesOnTile(cur_tile)) {
+					for (Vehicle *v : VehiclesOnTile(OnSurface(cur_tile))) {
 						if (v->type == VehicleType::Train) include(affected_trains, Train::From(v)->First());
 					}
-					for (Vehicle *v : VehiclesOnTile(endtile)) {
+					for (Vehicle *v : VehiclesOnTile(OnSurface(endtile))) {
 						if (v->type == VehicleType::Train) include(affected_trains, Train::From(v)->First());
 					}
 
@@ -1779,7 +1783,7 @@ static CommandCost RemoveTrainDepot(TileIndex tile, DoCommandFlags flags)
 		if (ret.Failed()) return ret;
 	}
 
-	CommandCost ret = EnsureNoVehicleOnGround(tile);
+	CommandCost ret = EnsureNoVehicleOnGround(OnSurface(tile));
 	if (ret.Failed()) return ret;
 
 	if (flags.Test(DoCommandFlag::Execute)) {
@@ -1798,7 +1802,7 @@ static CommandCost RemoveTrainDepot(TileIndex tile, DoCommandFlags flags)
 
 		delete Depot::GetByTile(tile);
 		DoClearSquare(tile);
-		AddSideToSignalBuffer(tile, dir, owner);
+		AddSideToSignalBuffer(OnSurface(tile), dir, owner);
 		YapfNotifyTrackLayoutChange(tile, DiagDirToDiagTrack(dir));
 		if (v != nullptr) TryPathReserve(v, true);
 	}
@@ -1839,7 +1843,7 @@ static CommandCost ClearTile_Rail(TileIndex tile, DoCommandFlags flags)
 			/* When bankrupting, don't make water dirty, there could be a ship on lower halftile.
 			 * Same holds for non-companies clearing the tile, e.g. disasters. */
 			if (water_ground && !flags.Test(DoCommandFlag::Bankrupt) && Company::IsValidID(_current_company)) {
-				CommandCost ret = EnsureNoVehicleOnGround(tile);
+				CommandCost ret = EnsureNoVehicleOnGround(OnSurface(tile));
 				if (ret.Failed()) return ret;
 
 				/* The track was removed, and left a coast tile. Now also clear the water. */
@@ -1898,7 +1902,7 @@ static bool IsTrainSignalSideRight()
 	}
 }
 
-static void DrawSingleSignal(TileIndex tile, const RailTypeInfo *rti, Track track, SignalState condition, SignalOffsets image, uint pos)
+void DrawSignal(TileIndex tile, const RailTypeInfo *rti, const SignalPlace &place, SignalType type, SignalVariant variant, SignalState condition, std::optional<int> underground_z)
 {
 	static const Point SignalPositions[2][12] = {
 		{ // Signals on the left side
@@ -1915,22 +1919,21 @@ static void DrawSingleSignal(TileIndex tile, const RailTypeInfo *rti, Track trac
 	};
 
 	bool signal_on_right = IsTrainSignalSideRight();
-	uint x = TileX(tile) * TILE_SIZE + SignalPositions[signal_on_right][pos].x;
-	uint y = TileY(tile) * TILE_SIZE + SignalPositions[signal_on_right][pos].y;
+	uint x = TileX(tile) * TILE_SIZE + SignalPositions[signal_on_right][place.pos].x;
+	uint y = TileY(tile) * TILE_SIZE + SignalPositions[signal_on_right][place.pos].y;
 
-	SignalType type       = GetSignalType(tile, track);
-	SignalVariant variant = GetSignalVariant(tile, track);
-
-	SpriteID sprite = GetCustomSignalSprite(rti, tile, type, variant, condition);
+	/* An add-on reads the surface at the tile it is asked about, which says nothing about a signal below. */
+	SpriteID sprite = GetCustomSignalSprite(rti, underground_z.has_value() ? INVALID_TILE : tile, type, variant, condition);
 	if (sprite != 0) {
-		sprite += image;
+		sprite += place.image;
 	} else {
 		/* Normal electric signals are stored in a different sprite block than all other signals. */
 		sprite = (type == SignalType::Block && variant == SignalVariant::Electric) ? SPR_ORIGINAL_SIGNALS_BASE : SPR_SIGNALS_BASE - 16;
-		sprite += to_underlying(type) * 16 + to_underlying(variant) * 64 + image * 2 + to_underlying(condition) + (type >= SignalType::Path ? 64 : 0);
+		sprite += to_underlying(type) * 16 + to_underlying(variant) * 64 + place.image * 2 + to_underlying(condition) + (type >= SignalType::Path ? 64 : 0);
 	}
 
-	AddSortableSpriteToDraw(sprite, PAL_NONE, x, y, GetSafeSlopeZ(x, y, track), {{}, {1, 1, BB_HEIGHT_UNDER_BRIDGE}, {}});
+	const int z = underground_z.has_value() ? *underground_z : GetSafeSlopeZ(x, y, place.track);
+	AddSortableSpriteToDraw(sprite, PAL_NONE, x, y, z, {{}, {1, 1, BB_HEIGHT_UNDER_BRIDGE}, {}});
 }
 
 /** Offsets for drawing fences */
@@ -2435,35 +2438,9 @@ static void DrawTrackBits(TileInfo *ti, TrackBits track)
 
 static void DrawSignals(TileIndex tile, TrackBits rails, const RailTypeInfo *rti)
 {
-	auto MAYBE_DRAW_SIGNAL = [&](uint8_t signalbit, SignalOffsets image, uint pos, Track track) {
-		if (IsSignalPresent(tile, signalbit)) DrawSingleSignal(tile, rti, track, GetSingleSignalState(tile, signalbit), image, pos);
-	};
-
-	if (!rails.Test(Track::Y)) {
-		if (!rails.Test(Track::X)) {
-			if (rails.Test(Track::Left)) {
-				MAYBE_DRAW_SIGNAL(2, SIGNAL_TO_NORTH, 0, Track::Left);
-				MAYBE_DRAW_SIGNAL(3, SIGNAL_TO_SOUTH, 1, Track::Left);
-			}
-			if (rails.Test(Track::Right)) {
-				MAYBE_DRAW_SIGNAL(0, SIGNAL_TO_NORTH, 2, Track::Right);
-				MAYBE_DRAW_SIGNAL(1, SIGNAL_TO_SOUTH, 3, Track::Right);
-			}
-			if (rails.Test(Track::Upper)) {
-				MAYBE_DRAW_SIGNAL(3, SIGNAL_TO_WEST, 4, Track::Upper);
-				MAYBE_DRAW_SIGNAL(2, SIGNAL_TO_EAST, 5, Track::Upper);
-			}
-			if (rails.Test(Track::Lower)) {
-				MAYBE_DRAW_SIGNAL(1, SIGNAL_TO_WEST, 6, Track::Lower);
-				MAYBE_DRAW_SIGNAL(0, SIGNAL_TO_EAST, 7, Track::Lower);
-			}
-		} else {
-			MAYBE_DRAW_SIGNAL(3, SIGNAL_TO_SOUTHWEST, 8, Track::X);
-			MAYBE_DRAW_SIGNAL(2, SIGNAL_TO_NORTHEAST, 9, Track::X);
-		}
-	} else {
-		MAYBE_DRAW_SIGNAL(3, SIGNAL_TO_SOUTHEAST, 10, Track::Y);
-		MAYBE_DRAW_SIGNAL(2, SIGNAL_TO_NORTHWEST, 11, Track::Y);
+	for (const SignalPlace &place : SIGNAL_PLACES) {
+		if (!rails.Test(place.track) || !IsSignalPresent(tile, place.signalbit)) continue;
+		DrawSignal(tile, rti, place, GetSignalType(tile, place.track), GetSignalVariant(tile, place.track), GetSingleSignalState(tile, place.signalbit), std::nullopt);
 	}
 }
 
@@ -2849,6 +2826,67 @@ static bool ClickTile_Rail(TileIndex tile)
 	return true;
 }
 
+/**
+ * What land information says of track with signals.
+ * @param primary Type of the signals of the only or first signalled track.
+ * @param secondary Type of those of the second one, or \c primary.
+ * @return The description.
+ */
+StringID GetSignalDescription(SignalType primary, SignalType secondary)
+{
+	static constexpr EnumIndexArray<EnumIndexArray<StringID, SignalType, SignalType::End>, SignalType, SignalType::End> signal_type{{{
+		{
+			STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_NORMAL_SIGNALS,
+			STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_NORMAL_PRESIGNALS,
+			STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_NORMAL_EXITSIGNALS,
+			STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_NORMAL_COMBOSIGNALS,
+			STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_NORMAL_PBSSIGNALS,
+			STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_NORMAL_NOENTRYSIGNALS
+		},
+		{
+			STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_NORMAL_PRESIGNALS,
+			STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_PRESIGNALS,
+			STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_PRE_EXITSIGNALS,
+			STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_PRE_COMBOSIGNALS,
+			STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_PRE_PBSSIGNALS,
+			STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_PRE_NOENTRYSIGNALS
+		},
+		{
+			STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_NORMAL_EXITSIGNALS,
+			STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_PRE_EXITSIGNALS,
+			STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_EXITSIGNALS,
+			STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_EXIT_COMBOSIGNALS,
+			STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_EXIT_PBSSIGNALS,
+			STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_EXIT_NOENTRYSIGNALS
+		},
+		{
+			STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_NORMAL_COMBOSIGNALS,
+			STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_PRE_COMBOSIGNALS,
+			STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_EXIT_COMBOSIGNALS,
+			STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_COMBOSIGNALS,
+			STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_COMBO_PBSSIGNALS,
+			STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_COMBO_NOENTRYSIGNALS
+		},
+		{
+			STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_NORMAL_PBSSIGNALS,
+			STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_PRE_PBSSIGNALS,
+			STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_EXIT_PBSSIGNALS,
+			STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_COMBO_PBSSIGNALS,
+			STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_PBSSIGNALS,
+			STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_PBS_NOENTRYSIGNALS
+		},
+		{
+			STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_NORMAL_NOENTRYSIGNALS,
+			STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_PRE_NOENTRYSIGNALS,
+			STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_EXIT_NOENTRYSIGNALS,
+			STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_COMBO_NOENTRYSIGNALS,
+			STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_PBS_NOENTRYSIGNALS,
+			STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_NOENTRYSIGNALS
+		},
+	}}};
+	return signal_type[secondary][primary];
+}
+
 /** @copydoc GetTileDescProc */
 static void GetTileDesc_Rail(TileIndex tile, TileDesc &td)
 {
@@ -2862,57 +2900,6 @@ static void GetTileDesc_Rail(TileIndex tile, TileDesc &td)
 			break;
 
 		case RailTileType::Signals: {
-			static constexpr EnumIndexArray<EnumIndexArray<StringID, SignalType, SignalType::End>, SignalType, SignalType::End> signal_type{{{
-				{
-					STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_NORMAL_SIGNALS,
-					STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_NORMAL_PRESIGNALS,
-					STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_NORMAL_EXITSIGNALS,
-					STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_NORMAL_COMBOSIGNALS,
-					STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_NORMAL_PBSSIGNALS,
-					STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_NORMAL_NOENTRYSIGNALS
-				},
-				{
-					STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_NORMAL_PRESIGNALS,
-					STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_PRESIGNALS,
-					STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_PRE_EXITSIGNALS,
-					STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_PRE_COMBOSIGNALS,
-					STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_PRE_PBSSIGNALS,
-					STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_PRE_NOENTRYSIGNALS
-				},
-				{
-					STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_NORMAL_EXITSIGNALS,
-					STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_PRE_EXITSIGNALS,
-					STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_EXITSIGNALS,
-					STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_EXIT_COMBOSIGNALS,
-					STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_EXIT_PBSSIGNALS,
-					STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_EXIT_NOENTRYSIGNALS
-				},
-				{
-					STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_NORMAL_COMBOSIGNALS,
-					STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_PRE_COMBOSIGNALS,
-					STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_EXIT_COMBOSIGNALS,
-					STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_COMBOSIGNALS,
-					STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_COMBO_PBSSIGNALS,
-					STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_COMBO_NOENTRYSIGNALS
-				},
-				{
-					STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_NORMAL_PBSSIGNALS,
-					STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_PRE_PBSSIGNALS,
-					STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_EXIT_PBSSIGNALS,
-					STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_COMBO_PBSSIGNALS,
-					STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_PBSSIGNALS,
-					STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_PBS_NOENTRYSIGNALS
-				},
-				{
-					STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_NORMAL_NOENTRYSIGNALS,
-					STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_PRE_NOENTRYSIGNALS,
-					STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_EXIT_NOENTRYSIGNALS,
-					STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_COMBO_NOENTRYSIGNALS,
-					STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_PBS_NOENTRYSIGNALS,
-					STR_LAI_RAIL_DESCRIPTION_TRACK_WITH_NOENTRYSIGNALS
-				},
-			}}};
-
 			SignalType primary_signal;
 			SignalType secondary_signal;
 			if (HasSignalOnTrack(tile, Track::Upper)) {
@@ -2922,7 +2909,7 @@ static void GetTileDesc_Rail(TileIndex tile, TileDesc &td)
 				secondary_signal = primary_signal = GetSignalType(tile, Track::Lower);
 			}
 
-			td.str = signal_type[secondary_signal][primary_signal];
+			td.str = GetSignalDescription(primary_signal, secondary_signal);
 			break;
 		}
 
@@ -3140,7 +3127,7 @@ static CommandCost TerraformTile_Rail(TileIndex tile, DoCommandFlags flags, int 
 		bool was_water = (GetRailGroundType(tile) == RailGroundType::HalfTileWater && IsSlopeWithOneCornerRaised(tileh_old));
 
 		/* Allow clearing the water only if there is no ship */
-		if (was_water && HasVehicleOnTile(tile, [](const Vehicle *v) {
+		if (was_water && HasVehicleOnTile(OnSurface(tile), [](const Vehicle *v) {
 				return v->type == VehicleType::Ship;
 			})) return CommandCost(STR_ERROR_SHIP_IN_THE_WAY);
 

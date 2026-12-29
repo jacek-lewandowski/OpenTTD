@@ -61,7 +61,8 @@ extern const TileTypeProcs
 	_tile_type_void_procs,
 	_tile_type_industry_procs,
 	_tile_type_tunnelbridge_procs,
-	_tile_type_object_procs;
+	_tile_type_object_procs,
+	_tile_type_rampmouth_procs;
 
 /**
  * Tile callback functions for each type of tile.
@@ -80,8 +81,8 @@ const EnumIndexArray<const TileTypeProcs *, TileType, TileType::MaxSize> _tile_t
 	&_tile_type_industry_procs, // Callback functions for TileType::Industry tiles
 	&_tile_type_tunnelbridge_procs, // Callback functions for TileType::TunnelBridge tiles
 	&_tile_type_object_procs, // Callback functions for TileType::Object tiles
+	&_tile_type_rampmouth_procs, // Callback functions for TileType::RampMouth tiles
 	/* Explicitly initialize invalid elements to make sure that they are nullptr. */
-	nullptr,
 	nullptr,
 	nullptr,
 	nullptr,
@@ -810,10 +811,10 @@ void RunTileLoop()
 	 * shift register (LFSR). This allows a deterministic pseudorandom ordering, but
 	 * still with minimal state and fast iteration. */
 
-	/* Maximal length LFSR feedback terms, from 12-bit (for 64x64 maps) to 24-bit (for 4096x4096 maps).
+	/* Maximal length LFSR feedback terms, from 12-bit (for 64x64 maps) to 26-bit (for 8192x8192 maps).
 	 * Extracted from http://www.ece.cmu.edu/~koopman/lfsr/ */
 	static const uint32_t feedbacks[] = {
-		0xD8F, 0x1296, 0x2496, 0x4357, 0x8679, 0x1030E, 0x206CD, 0x403FE, 0x807B8, 0x1004B2, 0x2006A8, 0x4004B2, 0x800B87
+		0xD8F, 0x1296, 0x2496, 0x4357, 0x8679, 0x1030E, 0x206CD, 0x403FE, 0x807B8, 0x1004B2, 0x2006A8, 0x4004B2, 0x800B87, 0x10004F3, 0x200072D
 	};
 	static_assert(lengthof(feedbacks) == 2 * MAX_MAP_SIZE_BITS - 2 * MIN_MAP_SIZE_BITS + 1);
 	const uint32_t feedback = feedbacks[Map::LogX() + Map::LogY() - 2 * MIN_MAP_SIZE_BITS];
@@ -832,11 +833,21 @@ void RunTileLoop()
 		count--;
 	}
 
-	while (count--) {
-		_tile_type_procs[GetTileType(tile)]->tile_loop_proc(tile);
+	/* Get the next tile in sequence using a Galois LFSR. */
+	auto next = [feedback](TileIndex t) { return TileIndex{(t.base() >> 1) ^ (-(int32_t)(t.base() & 1) & feedback)}; };
 
-		/* Get the next tile in sequence using a Galois LFSR. */
-		tile = TileIndex{(tile.base() >> 1) ^ (-(int32_t)(tile.base() & 1) & feedback)};
+	/* The tiles are spread over the whole map, so most of the time is spent waiting for memory. A second
+	 * walker runs ahead in the same sequence and asks for each tile early; the order of processing stays. */
+	static constexpr uint PREFETCH_DISTANCE = 16; // Chosen by measurement; 8 to 64 are about equally good.
+	TileIndex ahead = tile;
+	for (uint i = 0; i != PREFETCH_DISTANCE; i++) ahead = next(ahead);
+
+	while (count--) {
+		Tile::Prefetch(ahead);
+		ahead = next(ahead);
+
+		_tile_type_procs[GetTileType(tile)]->tile_loop_proc(tile);
+		tile = next(tile);
 	}
 
 	_cur_tileloop_tile = tile;
@@ -1558,7 +1569,8 @@ static uint CalculateCoverageLine(uint coverage, uint edge_multiplier)
 	int best_score = land_tiles;
 
 	/* Our goal is the coverage amount of the land-mass. */
-	int goal_tiles = land_tiles * coverage / 100;
+	/* On an 8192x8192 map the product passes 32 bits from 64% coverage. */
+	int goal_tiles = static_cast<uint64_t>(land_tiles) * coverage / 100;
 
 	/* We scan from top to bottom. */
 	uint h = MAX_TILE_HEIGHT;

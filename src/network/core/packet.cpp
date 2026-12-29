@@ -301,6 +301,17 @@ PacketType Packet::GetPacketType() const
 }
 
 /**
+ * Get the number of bytes after the packet type, of a packet that has not been prepared for sending yet.
+ * @return The payload size.
+ */
+size_t Packet::PayloadSize() const
+{
+	size_t header = Packet::ENCODED_LENGTH_OF_PACKET_SIZE + Packet::ENCODED_LENGTH_OF_PACKET_TYPE;
+	if (cs != nullptr && cs->send_encryption_handler != nullptr) header += cs->send_encryption_handler->MACSize();
+	return this->Size() - header;
+}
+
+/**
  * Read a boolean from the packet.
  * @return The read data.
  */

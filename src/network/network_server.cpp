@@ -29,6 +29,7 @@
 #include "../core/random_func.hpp"
 #include "../company_cmd.h"
 #include "../rev.h"
+#include "../thread.h"
 #include "../timer/timer.h"
 #include "../timer/timer_game_calendar.h"
 #include "../timer/timer_game_economy.h"
@@ -62,14 +63,119 @@ static NetworkAuthenticationDefaultAuthorizedKeyHandler _authorized_key_handler{
 static NetworkAuthenticationDefaultAuthorizedKeyHandler _rcon_authorized_key_handler{_settings_client.network.rcon_authorized_keys}; ///< Provides the authorized key validation for rcon.
 
 
+/** Packets in the send queue cannot be taken back, so only this much of the map waits in it. */
+static constexpr size_t MAP_SEND_QUEUE_LIMIT = 256 * 1024;
+
+/** How long a client that the server parts with gets to receive the reason. */
+static constexpr std::chrono::seconds CLOSING_TIME_LIMIT{10};
+
+/** How long the end of the program waits for that; the player at the server notices a longer wait. */
+static constexpr std::chrono::seconds EXIT_TIME_LIMIT{2};
+
+/**
+ * The socket of a client that was dropped, or that the server left to end or change the game,
+ * kept open until the reason has reached it.
+ */
+class ClosingConnection : public NetworkTCPSocketHandler {
+public:
+	const ClientID client_id; ///< The client the connection belonged to.
+
+	/**
+	 * Take over the socket of a client, with the reason still to be sent.
+	 * @param from The handler of the client.
+	 * @param client_id The client.
+	 */
+	ClosingConnection(NetworkTCPSocketHandler &from, ClientID client_id) : client_id(client_id)
+	{
+		this->TakeOverSending(from);
+	}
+
+	/**
+	 * Send what is left and throw away what the client still sends, such as reports of its download.
+	 * Closing with unread data would reset the connection, and the reason on its way would be lost.
+	 * @return Why the connection is over, or nothing while it is not.
+	 */
+	std::optional<std::string_view> Service()
+	{
+		if (this->CanSendReceive()) {
+			std::array<uint8_t, 4096> discarded;
+			std::ptrdiff_t res = SocketReceiver{this->sock}(discarded);
+			if (res == 0) return "closed by the client";
+			if (res == -1 && !NetworkError::GetLast().WouldBlock()) return "lost";
+		}
+		if (this->SendPackets(true) == SendPacketsState::Closed) return "lost";
+		/* Counted from the first call, as the server may first have been busy loading its next game. */
+		auto now = std::chrono::steady_clock::now();
+		if (!this->deadline.has_value()) this->deadline = now + CLOSING_TIME_LIMIT;
+		if (now >= *this->deadline) return "time limit";
+		return std::nullopt;
+	}
+
+	/** Do #Service for all kept connections and close the sockets of those that are done. */
+	static void ServiceAll()
+	{
+		std::erase_if(ClosingConnection::all, [](const auto &connection) {
+			std::optional<std::string_view> end = connection->Service();
+			if (end.has_value()) Debug(Facility::Net, Severity::Trace3, "client[{}] connection ended: {}", connection->client_id, *end);
+			return end.has_value();
+		});
+	}
+
+	/**
+	 * Keep the connection of a client.
+	 * @param from The handler of the client, which is left without a socket.
+	 * @param client_id The client.
+	 */
+	static void Keep(NetworkTCPSocketHandler &from, ClientID client_id)
+	{
+		/* Clients that never close must not use up the sockets the server can watch. */
+		if (ClosingConnection::all.size() >= MAX_CLIENTS) ClosingConnection::all.erase(ClosingConnection::all.begin());
+		ClosingConnection::all.push_back(std::make_unique<ClosingConnection>(from, client_id));
+	}
+
+	/** Give the kept connections a short time to finish, then close them all. */
+	static void FinishAll()
+	{
+		auto end = std::chrono::steady_clock::now() + EXIT_TIME_LIMIT;
+		while (!ClosingConnection::all.empty() && std::chrono::steady_clock::now() < end) {
+			ClosingConnection::ServiceAll();
+			CSleep(10);
+		}
+		ClosingConnection::all.clear();
+	}
+
+private:
+	std::optional<std::chrono::steady_clock::time_point> deadline{}; ///< When to give up on the client.
+
+	static inline std::vector<std::unique_ptr<ClosingConnection>> all; ///< The kept connections.
+};
+
+/**
+ * Serve the connections that are only kept to tell former clients why.
+ * Also needed when no server runs any more.
+ */
+void NetworkServerServiceClosingConnections()
+{
+	ClosingConnection::ServiceAll();
+}
+
+/** Serve those connections for a short time and close them; for the end of the program. */
+void NetworkServerFinishClosingConnections()
+{
+	ClosingConnection::FinishAll();
+}
+
 /** Writing a savegame directly to a number of packets. */
 struct PacketWriter : SaveFilter {
 	ServerNetworkGameSocketHandler *cs; ///< Socket we are associated with.
 	std::unique_ptr<Packet> current; ///< The packet we're currently writing to.
 	size_t total_size;                  ///< Total size of the compressed savegame.
+	size_t ready = 0; ///< Payload bytes of the map data packets in #packets.
 	std::deque<std::unique_ptr<Packet>> packets; ///< Packet queue of the savegame; send these "slowly" to the client. Cannot be a std::queue as we want to push the map size packet in front of the data packets.
 	std::mutex mutex;                   ///< Mutex for making threaded saving safe.
 	std::condition_variable exit_sig;   ///< Signal for threaded destruction of this packet writer.
+	bool finished = false;              ///< The whole map has been written. Guarded by the mutex.
+	bool released = false;              ///< The save has let go of this writer, finished or not. Guarded by the mutex.
 
 	/**
 	 * Create the packet writer.
@@ -101,12 +207,16 @@ struct PacketWriter : SaveFilter {
 	 * second case the destructor is already called, and it is waiting for our
 	 * signal which we will send. Only then the packets will be removed by the
 	 * destructor.
+	 *
+	 * Only a save that is still writing into us is waited for. Once the map is
+	 * complete, another save may be the running one, and nothing waits for that.
 	 */
 	void Destroy()
 	{
 		std::unique_lock<std::mutex> lock(this->mutex);
 
 		this->cs = nullptr;
+		bool writing = !this->finished && !this->released;
 
 		this->exit_sig.notify_all();
 		lock.unlock();
@@ -114,12 +224,36 @@ struct PacketWriter : SaveFilter {
 		/* Make sure the saving is completely cancelled. Yes,
 		 * we need to handle the save finish as well as the
 		 * next connection might just be requesting a map. */
-		WaitTillSaved();
+		if (writing) WaitTillSaved();
+	}
+
+	/** The save has let go of this writer. */
+	void Release()
+	{
+		std::lock_guard<std::mutex> lock(this->mutex);
+		this->released = true;
 	}
 
 	/**
-	 * Transfer all packets from here to the network's queue while holding
-	 * the lock on our mutex.
+	 * Whether the save ended without writing the whole map, so that the rest never comes.
+	 * @return True when the save failed.
+	 */
+	bool HasFailed()
+	{
+		std::lock_guard<std::mutex> lock(this->mutex);
+		return this->released && !this->finished;
+	}
+
+	/** Get the map data compressed and not yet moved to the network's queue. @return The payload bytes. */
+	size_t ReadyBytes()
+	{
+		std::lock_guard<std::mutex> lock(this->mutex);
+		return this->ready;
+	}
+
+	/**
+	 * Transfer packets from here to the network's queue, up to #MAP_SEND_QUEUE_LIMIT bytes and as
+	 * far as the window of unconfirmed map data allows, while holding the lock on our mutex.
 	 * @return True iff the last packet of the map has been sent.
 	 */
 	bool TransferToNetworkQueue()
@@ -129,8 +263,17 @@ struct PacketWriter : SaveFilter {
 
 		std::lock_guard<std::mutex> lock(this->mutex);
 
+		size_t queued = 0;
 		while (!this->packets.empty()) {
+			queued += this->packets.front()->Size();
+			if (queued > MAP_SEND_QUEUE_LIMIT) break;
+
 			bool last_packet = this->packets.front()->GetPacketType() == to_underlying(PacketGameType::ServerMapDone);
+			if (this->packets.front()->GetPacketType() == to_underlying(PacketGameType::ServerMapData)) {
+				if (!this->cs->map_progress.MayQueue(this->packets.front()->PayloadSize())) break;
+				this->cs->map_progress.AddQueued(this->packets.front()->PayloadSize());
+				this->ready -= this->packets.front()->PayloadSize();
+			}
 			this->cs->SendPacket(std::move(this->packets.front()));
 			this->packets.pop_front();
 
@@ -138,6 +281,13 @@ struct PacketWriter : SaveFilter {
 		}
 
 		return false;
+	}
+
+	/** Move the packet being filled to those ready for sending. The caller holds the lock on our mutex. */
+	void QueueCurrent()
+	{
+		this->ready += this->current->PayloadSize();
+		this->packets.push_back(std::move(this->current));
 	}
 
 	void Write(const uint8_t *buf, size_t size) override
@@ -154,7 +304,7 @@ struct PacketWriter : SaveFilter {
 			to_write = this->current->Send_bytes(to_write);
 
 			if (!this->current->CanWriteToPacket(1)) {
-				this->packets.push_back(std::move(this->current));
+				this->QueueCurrent();
 				if (!to_write.empty()) this->current = std::make_unique<Packet>(this->cs, PacketGameType::ServerMapData, TCP_MTU);
 			}
 		}
@@ -169,8 +319,10 @@ struct PacketWriter : SaveFilter {
 		/* We want to abort the saving when the socket is closed. */
 		if (this->cs == nullptr) SlError(STR_NETWORK_ERROR_LOSTCONNECTION);
 
+		Debug(Facility::Net, Severity::Trace3, "client[{}] map compressed: {} bytes", this->cs->client_id, this->total_size);
+
 		/* Make sure the last packet is flushed. */
-		if (this->current != nullptr) this->packets.push_back(std::move(this->current));
+		if (this->current != nullptr) this->QueueCurrent();
 
 		/* Add a packet stating that this is the end to the queue. */
 		this->packets.push_back(std::make_unique<Packet>(this->cs, PacketGameType::ServerMapDone));
@@ -179,6 +331,8 @@ struct PacketWriter : SaveFilter {
 		auto p = std::make_unique<Packet>(this->cs, PacketGameType::ServerMapSize);
 		p->Send_uint32((uint32_t)this->total_size);
 		this->packets.push_front(std::move(p));
+
+		this->finished = true;
 	}
 };
 
@@ -217,11 +371,17 @@ ServerNetworkGameSocketHandler::~ServerNetworkGameSocketHandler()
 		this->savegame = nullptr;
 	}
 
+	/* Only now, so that nothing that still iterates the clients meets one without a socket. */
+	if (this->deliver_error && this->IsConnected()) ClosingConnection::Keep(*this, this->client_id);
+
 	InvalidateWindowData(WindowClass::NetworkClientList, 0);
 }
 
 std::unique_ptr<Packet> ServerNetworkGameSocketHandler::ReceivePacket()
 {
+	/* A dropped client has nothing more to say; what it still sends is discarded later. */
+	if (this->IsPendingDeletion()) return nullptr;
+
 	/* Only allow receiving when we have some buffer free; this value
 	 * can go negative, but eventually it will become positive again. */
 	if (this->receive_limit <= 0) return nullptr;
@@ -279,6 +439,9 @@ NetworkRecvStatus ServerNetworkGameSocketHandler::CloseConnection(NetworkRecvSta
 
 	this->SendPackets(true);
 
+	/* The client was told why, which may still be on its way. */
+	if (status == NetworkRecvStatus::ServerError) this->deliver_error = true;
+
 	this->DeferDeletion();
 
 	return status;
@@ -305,9 +468,13 @@ NetworkRecvStatus ServerNetworkGameSocketHandler::CloseConnection(NetworkRecvSta
 {
 	for (NetworkClientSocket *cs : NetworkClientSocket::Iterate()) {
 		if (cs->writable) {
-			if (cs->SendPackets() != SendPacketsState::Closed && cs->status == ClientStatus::Map) {
-				/* This client is in the middle of a map-send, call the function for that */
+			SendPacketsState state = cs->SendPackets();
+			/* Feed the map to a downloading client until the socket takes no more or none is ready.
+			 * A client dropped since the last send is still listed, but has no map left. */
+			while (state == SendPacketsState::AllSent && cs->status == ClientStatus::Map && !cs->IsPendingDeletion()) {
 				cs->SendMap();
+				if (!cs->HasSendQueue()) break;
+				state = cs->SendPackets();
 			}
 		}
 	}
@@ -544,6 +711,9 @@ NetworkRecvStatus ServerNetworkGameSocketHandler::SendWait()
  */
 void ServerNetworkGameSocketHandler::CheckNextClientToSendMap(NetworkClientSocket *ignore_cs)
 {
+	/* Only one save can run; NetworkServer_Tick asks again once it is over. */
+	if (IsSaveInProgress()) return;
+
 	Debug(Facility::Net, Severity::Trace3, "client[{}] CheckNextClientToSendMap()", this->client_id);
 
 	/* Find the best candidate for joining, i.e. the first joiner. */
@@ -572,6 +742,24 @@ void ServerNetworkGameSocketHandler::CheckNextClientToSendMap(NetworkClientSocke
 }
 
 /**
+ * Stop the map transfers of all clients, without giving a waiting one its turn.
+ * For a server that ends its game: stopping a save takes long, so it happens before anyone is told.
+ */
+/* static */ void ServerNetworkGameSocketHandler::StopMapTransfers()
+{
+	for (NetworkClientSocket *cs : NetworkClientSocket::Iterate()) {
+		if (cs->status != ClientStatus::MapWait && cs->status != ClientStatus::Map) continue;
+
+		/* A client that is being dropped has lost its map already. */
+		if (cs->savegame != nullptr) {
+			cs->savegame->Destroy();
+			cs->savegame = nullptr;
+		}
+		cs->status = ClientStatus::Authorized;
+	}
+}
+
+/**
  * This sends the map to the client.
  * @return The new state the network.
  */
@@ -585,8 +773,10 @@ NetworkRecvStatus ServerNetworkGameSocketHandler::SendMap()
 	if (this->status == ClientStatus::Authorized) {
 		Debug(Facility::Net, Severity::Trace3, "client[{}] SendMap(): first_packet", this->client_id);
 
-		WaitTillSaved();
 		this->savegame = std::make_shared<PacketWriter>(this);
+		this->map_progress = MapTransferProgress(std::chrono::steady_clock::now());
+		this->download_watch = {};
+		this->loading_since.reset();
 
 		/* Now send the _frame_counter and how many packets are coming */
 		auto p = std::make_unique<Packet>(this, PacketGameType::ServerMapBegin);
@@ -600,16 +790,19 @@ NetworkRecvStatus ServerNetworkGameSocketHandler::SendMap()
 		this->last_frame = _frame_counter;
 		this->last_frame_server = _frame_counter;
 
-		/* Make a dump of the current game */
-		if (SaveWithFilter(this->savegame, true) != SaveLoadResult::Ok) UserError("network savedump failed");
+		/* Make a dump of the current game. The save gets a handle of its own, so that
+		 * the writer learns when the save lets go of it, also after a failure. */
+		std::shared_ptr<SaveFilter> handle(this->savegame.get(), [writer = this->savegame](SaveFilter *) { writer->Release(); });
+		if (SaveWithFilter(std::move(handle), _settings_client.network.join_savegame_format, true) != SaveLoadResult::Ok) UserError("network savedump failed");
 	}
 
-	if (this->status == ClientStatus::Map) {
+	/* The next part of the map only once the previous one has left the queue. */
+	if (this->status == ClientStatus::Map && !this->HasSendQueue()) {
 		bool last_packet = this->savegame->TransferToNetworkQueue();
 		if (last_packet) {
 			Debug(Facility::Net, Severity::Trace3, "client[{}] SendMap(): last_packet", this->client_id);
 
-			/* Done reading, make sure saving is done as well */
+			/* The map is complete, so this waits for no save. */
 			this->savegame->Destroy();
 			this->savegame = nullptr;
 
@@ -803,6 +996,7 @@ NetworkRecvStatus ServerNetworkGameSocketHandler::SendShutdown()
 
 	auto p = std::make_unique<Packet>(this, PacketGameType::ServerShutdown);
 	this->SendPacket(std::move(p));
+	this->deliver_error = true;
 	return NetworkRecvStatus::Okay;
 }
 
@@ -816,6 +1010,7 @@ NetworkRecvStatus ServerNetworkGameSocketHandler::SendNewGame()
 
 	auto p = std::make_unique<Packet>(this, PacketGameType::ServerNewGame);
 	this->SendPacket(std::move(p));
+	this->deliver_error = true;
 	return NetworkRecvStatus::Okay;
 }
 
@@ -1047,18 +1242,19 @@ NetworkRecvStatus ServerNetworkGameSocketHandler::ReceiveClientGetMap(Packet &)
 
 	Debug(Facility::Net, Severity::Trace3, "client[{}] ReceiveClientGetMap()", this->client_id);
 
-	/* Check if someone else is receiving the map */
-	for (NetworkClientSocket *new_cs : NetworkClientSocket::Iterate()) {
-		if (new_cs->status == ClientStatus::Map) {
-			/* Tell the new client to wait */
-			Debug(Facility::Net, Severity::Trace3, "client[{}] status = MAP_WAIT", this->client_id);
-			this->status = ClientStatus::MapWait;
-			return this->SendWait();
-		}
+	/* A client asks once; a second request would start its transfer anew. */
+	if (this->status != ClientStatus::Authorized) return this->SendError(NetworkErrorCode::NotExpected);
+
+	/* Every client takes a turn in the queue, which starts at once when no save is running. */
+	this->status = ClientStatus::MapWait;
+	if (IsSaveInProgress()) {
+		/* The map of another client, or an autosave, is being compressed. */
+		Debug(Facility::Net, Severity::Trace3, "client[{}] status = MAP_WAIT", this->client_id);
+		return this->SendWait();
 	}
 
-	/* We receive a request to upload the map.. give it to the client! */
-	return this->SendMap();
+	this->CheckNextClientToSendMap();
+	return NetworkRecvStatus::Okay;
 }
 
 NetworkRecvStatus ServerNetworkGameSocketHandler::ReceiveClientMapOk(Packet &)
@@ -1082,6 +1278,8 @@ NetworkRecvStatus ServerNetworkGameSocketHandler::ReceiveClientMapOk(Packet &)
 		this->SendFrame();
 		this->SendSync();
 
+		this->catch_up = CatchUpWatch(_frame_counter);
+
 		/* This is the frame the client receives
 		 *  we need it later on to make sure the client is not too slow */
 		this->last_frame = _frame_counter;
@@ -1102,6 +1300,21 @@ NetworkRecvStatus ServerNetworkGameSocketHandler::ReceiveClientMapOk(Packet &)
 
 	/* Wrong status for this packet, give a warning to client, and close connection */
 	return this->SendError(NetworkErrorCode::NotExpected);
+}
+
+NetworkRecvStatus ServerNetworkGameSocketHandler::ReceiveClientMapProgress(Packet &p)
+{
+	if ((this->status != ClientStatus::Map && this->status != ClientStatus::DoneMap) || this->HasClientQuit()) {
+		return this->SendError(NetworkErrorCode::NotExpected);
+	}
+
+	uint32_t received = p.Recv_uint32();
+	Debug(Facility::Net, Severity::Trace3, "client[{}] ReceiveClientMapProgress(): received={}, queued={}", this->client_id, received, this->map_progress.Queued());
+
+	/* More than was sent cannot have arrived, and what arrived cannot get lost. */
+	if (!this->map_progress.Confirm(received, std::chrono::steady_clock::now())) return this->SendError(NetworkErrorCode::IllegalPacket);
+
+	return NetworkRecvStatus::Okay;
 }
 
 NetworkRecvStatus ServerNetworkGameSocketHandler::ReceiveClientCommand(Packet &p)
@@ -1258,8 +1471,10 @@ NetworkRecvStatus ServerNetworkGameSocketHandler::ReceiveClientAck(Packet &p)
 
 	/* The client is trying to catch up with the server */
 	if (this->status == ClientStatus::PreActive) {
+		this->catch_up.Report(_frame_counter, _frame_counter - frame);
+
 		/* The client is not yet caught up? */
-		if (frame + Ticks::DAY_TICKS < _frame_counter) return NetworkRecvStatus::Okay;
+		if (!HasCaughtUp(frame, _frame_counter)) return NetworkRecvStatus::Okay;
 
 		/* Now it is! Unpause the game */
 		Debug(Facility::Net, Severity::Trace3, "client[{}] status = ACTIVE", this->client_id);
@@ -1807,9 +2022,14 @@ void NetworkServer_Tick(bool send_frame)
 				break;
 
 			case NetworkClientSocket::ClientStatus::MapWait:
+				/* A turn starts when no save runs any more: the compression of the previous
+				 * map has ended, or an autosave has. The download may still go on. */
+				cs->CheckNextClientToSendMap();
+				if (cs->status != NetworkClientSocket::ClientStatus::MapWait) break;
+
 				/* Send every two seconds a packet to the client, to make sure
-				 * it knows the server is still there; just someone else is
-				 * still receiving the map. */
+				 * it knows the server is still there; just another save is
+				 * still running. */
 				if (std::chrono::steady_clock::now() > cs->last_packet + std::chrono::seconds(2)) {
 					cs->SendWait();
 					/* We need to reset the timer, as otherwise we will be
@@ -1822,19 +2042,39 @@ void NetworkServer_Tick(bool send_frame)
 				break;
 
 			case NetworkClientSocket::ClientStatus::Map:
-				/* Downloading the map... this is the amount of time since starting the saving. */
-				if (lag > _settings_client.network.max_download_time) {
-					IConsolePrint(CC_WARNING, "Client #{} (IP: {}) is dropped because it took longer than {} ticks to download the map.", cs->client_id, cs->GetClientIP(), _settings_client.network.max_download_time);
+				/* Without this the client would wait for the rest of the map for ever. */
+				if (cs->savegame != nullptr && cs->savegame->HasFailed()) {
+					IConsolePrint(CC_WARNING, "Client #{} (IP: {}) is dropped because the map could not be saved.", cs->client_id, cs->GetClientIP());
+					cs->SendError(NetworkErrorCode::General);
+					continue;
+				}
+
+				[[fallthrough]];
+
+			case NetworkClientSocket::ClientStatus::DoneMap: {
+				/* Data that waits for the client is ready here or queued, and not yet confirmed by it. */
+				size_t waiting = cs->map_progress.Queued() - cs->map_progress.Confirmed();
+				if (cs->savegame != nullptr) waiting += cs->savegame->ReadyBytes();
+
+				if (cs->status == NetworkClientSocket::ClientStatus::DoneMap && waiting == 0) {
+					/* The client has the whole map and says nothing while it loads it. */
+					if (!cs->loading_since.has_value()) cs->loading_since = _frame_counter;
+					if (_frame_counter - *cs->loading_since >= LoadingAllowance(Map::Size())) {
+						IConsolePrint(CC_WARNING, "Client #{} (IP: {}) is dropped because it took longer than {} seconds to load the map.", cs->client_id, cs->GetClientIP(), (LoadingAllowance(Map::Size()) * MILLISECONDS_PER_TICK + 500) / 1000);
+						cs->SendError(NetworkErrorCode::TimeoutJoin);
+						continue;
+					}
+				} else if (cs->download_watch.TooSlow(_frame_counter, waiting, cs->map_progress.Confirmed(), _settings_client.network.join_min_rate * 1024)) {
+					IConsolePrint(CC_WARNING, "Client #{} (IP: {}) is dropped because the map download stood still for 30 seconds or was slower than {} KiB/s.", cs->client_id, cs->GetClientIP(), _settings_client.network.join_min_rate);
 					cs->SendError(NetworkErrorCode::TimeoutMap);
 					continue;
 				}
 				break;
+			}
 
-			case NetworkClientSocket::ClientStatus::DoneMap:
 			case NetworkClientSocket::ClientStatus::PreActive:
-				/* The map has been sent, so this is for loading the map and syncing up. */
-				if (lag > _settings_client.network.max_join_time) {
-					IConsolePrint(CC_WARNING, "Client #{} (IP: {}) is dropped because it took longer than {} ticks to join.", cs->client_id, cs->GetClientIP(), _settings_client.network.max_join_time);
+				if (cs->catch_up.TooSlow(_frame_counter, _pause_mode.Test(PauseMode::Join))) {
+					IConsolePrint(CC_WARNING, "Client #{} (IP: {}) is dropped because it did not catch up with the game after loading the map.", cs->client_id, cs->GetClientIP());
 					cs->SendError(NetworkErrorCode::TimeoutJoin);
 					continue;
 				}

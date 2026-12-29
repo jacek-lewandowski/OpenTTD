@@ -65,6 +65,7 @@
 #include "landscape_cmd.h"
 #include "rail_cmd.h"
 #include "newgrf_roadstop.h"
+#include "underground/rail_location.h"
 #include "timer/timer.h"
 #include "timer/timer_game_calendar.h"
 #include "timer/timer_game_economy.h"
@@ -77,6 +78,7 @@
 
 #include "widgets/station_widget.h"
 
+#include "underground/ramp_mouth_map.h"
 #include "table/strings.h"
 #include "table/station_land.h"
 
@@ -128,16 +130,20 @@ CommandCost GetStationAround(TileArea ta, StationID closest_station, CompanyID c
 {
 	ta.Expand(1);
 
-	/* check around to see if there are any stations there owned by the company */
+	/* Those with a part on the surface there, and those with a platform underground there, seen from above. */
+	FlatSet<StationID> around;
 	for (TileIndex tile_cur : ta) {
-		if (IsTileType(tile_cur, TileType::Station)) {
-			StationID t = GetStationIndex(tile_cur);
-			if (!T::IsValidID(t) || T::Get(t)->owner != company || !filter(T::Get(t))) continue;
-			if (closest_station == StationID::Invalid()) {
-				closest_station = t;
-			} else if (closest_station != t) {
-				return CommandCost(STR_ERROR_ADJOINS_MORE_THAN_ONE_EXISTING);
-			}
+		if (IsTileType(tile_cur, TileType::Station)) around.insert(GetStationIndex(tile_cur));
+	}
+	AddUndergroundStationsAround(ta, around);
+
+	/* check around to see if there are any stations there owned by the company */
+	for (StationID t : around) {
+		if (!T::IsValidID(t) || T::Get(t)->owner != company || !filter(T::Get(t))) continue;
+		if (closest_station == StationID::Invalid()) {
+			closest_station = t;
+		} else if (closest_station != t) {
+			return CommandCost(STR_ERROR_ADJOINS_MORE_THAN_ONE_EXISTING);
 		}
 	}
 	*st = (closest_station == StationID::Invalid()) ? nullptr : T::Get(closest_station);
@@ -448,18 +454,42 @@ TileArea Station::GetTileArea(StationType type) const
 }
 
 /**
+ * The string of a station's name on the map in a view of a level. A station that has no part on that level but one on
+ * the other says so with a sign before its name; a station with no part at all says nothing of levels.
+ * @param st The station.
+ * @param level The level of the view.
+ * @param zoomed_out Whether it is the small name of a view zoomed out.
+ * @return The string; it takes the station and its facilities.
+ */
+StringID GetStationSignString(const Station *st, MapLevel level, bool zoomed_out)
+{
+	const MapLevels parts = st->GetPartLevels();
+	if (parts.None() || parts.Test(level)) return zoomed_out ? STR_STATION_NAME : STR_VIEWPORT_STATION;
+	if (level == MapLevel::Surface) return zoomed_out ? STR_STATION_NAME_UNDERGROUND : STR_VIEWPORT_STATION_UNDERGROUND;
+	return zoomed_out ? STR_STATION_NAME_SURFACE : STR_VIEWPORT_STATION_SURFACE;
+}
+
+/**
  * Update the virtual coords needed to draw the station sign.
  */
 void Station::UpdateVirtCoord()
 {
-	Point pt = RemapCoords2(TileX(this->xy) * TILE_SIZE, TileY(this->xy) * TILE_SIZE);
+	const int x = TileX(this->xy) * TILE_SIZE;
+	const int y = TileY(this->xy) * TILE_SIZE;
+	const int z = GetSlopePixelZ(x, y, false);
+	Point pt = RemapCoords(x, y, z);
 
 	pt.y -= 32 * ZOOM_BASE;
 	if (this->facilities.Test(StationFacility::Airport) && this->airport.type == AT_OILRIG) pt.y -= 16 * ZOOM_BASE;
 
 	if (this->sign.kdtree_valid) _viewport_sign_kdtree.Remove(ViewportSignKdtreeItem::MakeStation(this->index));
 
-	this->sign.UpdatePosition(pt.x, pt.y, GetString(STR_VIEWPORT_STATION, this->index, this->facilities), GetString(STR_STATION_NAME, this->index, this->facilities));
+	const auto name = [this](MapLevel level, bool zoomed_out) { return GetString(GetStationSignString(this, level, zoomed_out), this->index, this->facilities); };
+	const std::string surface = name(MapLevel::Surface, false);
+	const std::string surface_small = name(MapLevel::Surface, true);
+	const std::string underground = name(MapLevel::Underground, false);
+	const std::string underground_small = name(MapLevel::Underground, true);
+	this->sign.UpdatePosition(pt.x, pt.y, z, {{ViewportSignStrings{surface, surface_small}, ViewportSignStrings{underground, underground_small}}});
 
 	_viewport_sign_kdtree.Insert(ViewportSignKdtreeItem::MakeStation(this->index));
 
@@ -817,7 +847,10 @@ CommandCost CheckBuildableTile(TileIndex tile, DiagDirections invalid_dirs, int 
 		return CommandCost(STR_ERROR_MUST_DEMOLISH_BRIDGE_FIRST);
 	}
 
-	CommandCost ret = EnsureNoVehicleOnGround(tile);
+	/* A mouth is sloped, and what stands in the way of building there is the ramp, not the slope. */
+	if (IsRampMouthTile(tile)) return CommandCost(STR_ERROR_MUST_REMOVE_RAMP_FIRST);
+
+	CommandCost ret = EnsureNoVehicleOnGround(OnSurface(tile));
 	if (ret.Failed()) return ret;
 
 	auto [tileh, z] = GetTileSlopeZ(tile);
@@ -1299,6 +1332,26 @@ static CommandCost FindJoiningStation(StationID existing_station, StationID stat
 }
 
 /**
+ * The station a new rail platform of the current company belongs to, made by the rules of the surface station tool.
+ * @param st 'return' pointer for the station; not set where a new one is only quoted.
+ * @param flags Operation to perform.
+ * @param existing_station The station whose platforms are built over, or StationID::Invalid().
+ * @param station_to_join Station picked to join, NEW_STATION to build a separate one, or StationID::Invalid() to join what is near.
+ * @param adjacent Build a separate station even next to an existing one.
+ * @param area The tiles of the platforms.
+ * @return The error, if any.
+ */
+CommandCost FindOrCreateRailStation(Station **st, DoCommandFlags flags, StationID existing_station, StationID station_to_join, bool adjacent, TileArea area)
+{
+	const bool reuse = station_to_join != NEW_STATION;
+	if (!reuse) station_to_join = StationID::Invalid();
+
+	CommandCost ret = FindJoiningStation(existing_station, station_to_join, adjacent, area, st);
+	if (ret.Failed()) return ret;
+	return BuildStationPart(st, flags, reuse, area, StationNaming::Rail);
+}
+
+/**
  * Find a nearby waypoint that joins this waypoint.
  * @param existing_waypoint an existing waypoint we build over
  * @param waypoint_to_join the waypoint to join to
@@ -1324,9 +1377,9 @@ CommandCost FindJoiningWaypoint(StationID existing_waypoint, StationID waypoint_
 static void FreeTrainReservation(Train *v)
 {
 	FreeTrainTrackReservation(v);
-	if (IsRailStationTile(v->tile)) SetRailStationPlatformReservation(v->tile, TrackdirToExitdir(v->GetVehicleTrackdir()), false);
+	if (IsRailStationPlatformAt(v->GetLocation())) SetRailStationPlatformReservation(v->GetLocation(), TrackdirToExitdir(v->GetVehicleTrackdir()), false);
 	v = v->Last();
-	if (IsRailStationTile(v->tile)) SetRailStationPlatformReservation(v->tile, TrackdirToExitdir(ReverseTrackdir(v->GetVehicleTrackdir())), false);
+	if (IsRailStationPlatformAt(v->GetLocation())) SetRailStationPlatformReservation(v->GetLocation(), TrackdirToExitdir(ReverseTrackdir(v->GetVehicleTrackdir())), false);
 }
 
 /**
@@ -1335,10 +1388,10 @@ static void FreeTrainReservation(Train *v)
  */
 static void RestoreTrainReservation(Train *v)
 {
-	if (IsRailStationTile(v->tile)) SetRailStationPlatformReservation(v->tile, TrackdirToExitdir(v->GetVehicleTrackdir()), true);
+	if (IsRailStationPlatformAt(v->GetLocation())) SetRailStationPlatformReservation(v->GetLocation(), TrackdirToExitdir(v->GetVehicleTrackdir()), true);
 	TryPathReserve(v, true, true);
 	v = v->Last();
-	if (IsRailStationTile(v->tile)) SetRailStationPlatformReservation(v->tile, TrackdirToExitdir(ReverseTrackdir(v->GetVehicleTrackdir())), true);
+	if (IsRailStationPlatformAt(v->GetLocation())) SetRailStationPlatformReservation(v->GetLocation(), TrackdirToExitdir(ReverseTrackdir(v->GetVehicleTrackdir())), true);
 }
 
 /**
@@ -1358,21 +1411,14 @@ static void RestoreTrainReservation(Train *v)
 static CommandCost CalculateRailStationCost(TileArea tile_area, DoCommandFlags flags, Axis axis, StationID *station, RailType rt, std::vector<Train *> &affected_vehicles, StationClassID spec_class, uint16_t spec_index, uint8_t plat_len, uint8_t numtracks)
 {
 	CommandCost cost(ExpensesType::Construction);
-	bool length_price_ready = true;
-	uint8_t tracknum = 0;
+	RailStationLengthPrice length_price{numtracks};
 	int allowed_z = -1;
 	for (TileIndex cur_tile : tile_area) {
 		/* Clear the land below the station. */
 		CommandCost ret = CheckFlatLandRailStation(cur_tile, tile_area.tile, allowed_z, flags, axis, station, rt, affected_vehicles, spec_class, spec_index, plat_len, numtracks);
 		if (ret.Failed()) return ret;
 
-		/* Only add _price[Price::BuildStationRailLength] once for each valid plat_len. */
-		if (tracknum == numtracks) {
-			length_price_ready = true;
-			tracknum = 0;
-		} else {
-			tracknum++;
-		}
+		length_price.NextTile();
 
 		/* AddCost for new or rotated rail stations. */
 		if (!IsRailStationTile(cur_tile) || (IsRailStationTile(cur_tile) && GetRailStationAxis(cur_tile) != axis)) {
@@ -1380,10 +1426,7 @@ static CommandCost CalculateRailStationCost(TileArea tile_area, DoCommandFlags f
 			cost.AddCost(_price[Price::BuildStationRail]);
 			cost.AddCost(RailBuildCost(rt));
 
-			if (length_price_ready) {
-				cost.AddCost(_price[Price::BuildStationRailLength]);
-				length_price_ready = false;
-			}
+			if (length_price.Take()) cost.AddCost(_price[Price::BuildStationRailLength]);
 		}
 	}
 
@@ -1592,7 +1635,7 @@ CommandCost CmdBuildRailStation(DoCommandFlags flags, TileIndex tile_org, RailTy
 				if (!IsStationTileBlocked(tile)) c->infrastructure.rail[rt]++;
 				c->infrastructure.station++;
 			}
-			AddTrackToSignalBuffer(tile_track, track, _current_company);
+			AddTrackToSignalBuffer(OnSurface(tile_track), track, _current_company);
 			YapfNotifyTrackLayoutChange(tile_track, track);
 		}
 
@@ -1700,7 +1743,10 @@ restart:
  */
 static void MakeStationSpreadAreaSmaller(BaseStation *st)
 {
-	static constexpr auto func = [](BaseStation *st, TileIndex tile) { return IsTileType(tile, TileType::Station) && GetStationIndex(tile) == st->index; };
+	static constexpr auto func = [](BaseStation *st, TileIndex tile) {
+		return (IsTileType(tile, TileType::Station) && GetStationIndex(tile) == st->index) ||
+				GetRailStationAt({MapLevel::Underground, tile}) == st->index;
+	};
 	st->spread = MakeStationAreaSmaller(st, st->spread, func);
 }
 
@@ -1736,6 +1782,44 @@ void MakeRoadWaypointStationAreaSmaller(BaseStation *st, TileArea &road_waypoint
 }
 
 /**
+ * Make a station or waypoint fit what is left of its rail platforms, and drop the train facility with the last one.
+ * @param st The station or waypoint.
+ */
+template <class T>
+static void AfterRailPartRemoved(T *st)
+{
+	/* now we need to make the "spanned" area of the railway station smaller
+	 * if we deleted something at the edges.
+	 * we also need to adjust train_tile. */
+	MakeRailStationAreaSmaller(st);
+	MakeStationSpreadAreaSmaller(st);
+	UpdateStationSignCoord(st);
+
+	/* A station keeps the facility while it has platforms on either level; waypoints are on the surface only. */
+	bool gone = st->train_station.IsEmpty();
+	if constexpr (std::is_same_v<T, Station>) gone = !st->HasRailPart();
+
+	/* if we deleted the whole station, delete the train facility. */
+	if (gone) {
+		st->facilities.Reset(StationFacility::Train);
+		SetWindowClassesDirty(WindowClass::VehicleOrders);
+		SetWindowWidgetDirty(WindowClass::StationView, st->index, WID_SV_TRAINS);
+		MarkCatchmentTilesDirty();
+		st->UpdateVirtCoord();
+		DeleteStationIfEmpty(st);
+	} else if constexpr (std::is_same_v<T, Station>) {
+		/* The last platforms of one level may be gone, which the signs on the name tell. */
+		st->UpdateVirtCoord();
+	}
+}
+
+/** Bring a station up to date after platforms of it were removed, on either level. */
+void UpdateStationAfterRailRemoval(Station *st)
+{
+	AfterRailPartRemoved(st);
+}
+
+/**
  * Remove a number of tiles from any rail station within the area.
  * @param ta the area to clear station tile from.
  * @param affected_stations the stations affected.
@@ -1762,7 +1846,7 @@ CommandCost RemoveFromRailBaseStation(TileArea ta, std::vector<T *> &affected_st
 		if (!HasStationTileRail(tile)) continue;
 
 		/* If there is a vehicle on ground, do not allow to remove (flood) the tile */
-		CommandCost ret = EnsureNoVehicleOnGround(tile);
+		CommandCost ret = EnsureNoVehicleOnGround(OnSurface(tile));
 		error.AddCost(std::move(ret));
 		if (error.Failed()) continue;
 
@@ -1808,7 +1892,7 @@ CommandCost RemoveFromRailBaseStation(TileArea ta, std::vector<T *> &affected_st
 			DirtyCompanyInfrastructureWindows(owner);
 
 			st->tile_waiting_random_triggers.erase(tile);
-			AddTrackToSignalBuffer(tile, track, owner);
+			AddTrackToSignalBuffer(OnSurface(tile), track, owner);
 			YapfNotifyTrackLayoutChange(tile, track);
 
 			DeallocateSpecFromStation(st, specindex);
@@ -1822,23 +1906,7 @@ CommandCost RemoveFromRailBaseStation(TileArea ta, std::vector<T *> &affected_st
 	if (quantity == 0) return error.Failed() ? error : CommandCost(STR_ERROR_THERE_IS_NO_STATION);
 
 	for (T *st : affected_stations) {
-
-		/* now we need to make the "spanned" area of the railway station smaller
-		 * if we deleted something at the edges.
-		 * we also need to adjust train_tile. */
-		MakeRailStationAreaSmaller(st);
-		MakeStationSpreadAreaSmaller(st);
-		UpdateStationSignCoord(st);
-
-		/* if we deleted the whole station, delete the train facility. */
-		if (st->train_station.IsEmpty()) {
-			st->facilities.Reset(StationFacility::Train);
-			SetWindowClassesDirty(WindowClass::VehicleOrders);
-			SetWindowWidgetDirty(WindowClass::StationView, st->index, WID_SV_TRAINS);
-			MarkCatchmentTilesDirty();
-			st->UpdateVirtCoord();
-			DeleteStationIfEmpty(st);
-		}
+		AfterRailPartRemoved(st);
 	}
 
 	total_cost.AddCost(quantity * removal_cost);
@@ -2251,7 +2319,7 @@ static CommandCost RemoveRoadStop(TileIndex tile, DoCommandFlags flags, int repl
 	if (IsDriveThroughStopTile(tile) && flags.Test(DoCommandFlag::Bankrupt)) {
 		/* remove the 'going through road stop' status from all vehicles on that tile */
 		if (flags.Test(DoCommandFlag::Execute)) {
-			for (Vehicle *v : VehiclesOnTile(tile)) {
+			for (Vehicle *v : VehiclesOnTile(OnSurface(tile))) {
 				if (v->type != VehicleType::Road) continue;
 				/* Okay... we are a road vehicle on a drive through road stop.
 				 * But that road stop has just been removed, so we need to make
@@ -2264,7 +2332,7 @@ static CommandCost RemoveRoadStop(TileIndex tile, DoCommandFlags flags, int repl
 			}
 		}
 	} else {
-		CommandCost ret = EnsureNoVehicleOnGround(tile);
+		CommandCost ret = EnsureNoVehicleOnGround(OnSurface(tile));
 		if (ret.Failed()) return ret;
 	}
 
@@ -2362,7 +2430,7 @@ CommandCost RemoveRoadWaypointStop(TileIndex tile, DoCommandFlags flags, int rep
 
 	/* Ignore vehicles when the company goes bankrupt. The road will remain, any vehicles going to the waypoint will be removed. */
 	if (!flags.Test(DoCommandFlag::Bankrupt)) {
-		CommandCost ret = EnsureNoVehicleOnGround(tile);
+		CommandCost ret = EnsureNoVehicleOnGround(OnSurface(tile));
 		if (ret.Failed()) return ret;
 	}
 
@@ -2793,7 +2861,7 @@ static CommandCost RemoveAirport(TileIndex tile, DoCommandFlags flags)
 	for (TileIndex tile_cur : st->airport) {
 		if (!st->TileBelongsToAirport(tile_cur)) continue;
 
-		CommandCost ret = EnsureNoVehicleOnGround(tile_cur);
+		CommandCost ret = EnsureNoVehicleOnGround(OnSurface(tile_cur));
 		if (ret.Failed()) return ret;
 
 		cost.AddCost(_price[Price::ClearStationAirport]);
@@ -3057,8 +3125,8 @@ static CommandCost RemoveDock(TileIndex tile, DoCommandFlags flags)
 	if (tile1 == INVALID_TILE) return CMD_ERROR;
 	TileIndex tile2 = tile1 + TileOffsByDiagDir(GetDockDirection(tile1));
 
-	ret = EnsureNoVehicleOnGround(tile1);
-	if (ret.Succeeded()) ret = EnsureNoVehicleOnGround(tile2);
+	ret = EnsureNoVehicleOnGround(OnSurface(tile1));
+	if (ret.Succeeded()) ret = EnsureNoVehicleOnGround(OnSurface(tile2));
 	if (ret.Failed()) return ret;
 
 	if (flags.Test(DoCommandFlag::Execute)) {
@@ -3830,43 +3898,58 @@ static bool ClickTile_Station(TileIndex tile)
 	return true;
 }
 
+/**
+ * What a platform of a station asks of a train on its way to its stop: to slow down before it, or to stop here.
+ * A platform on the surface is reached through VehicleEnterTile, one below the surface from the train's controller.
+ * @param v The part of the train on the platform; only the moving front is asked anything.
+ * @param at Where it is: a location of a platform.
+ * @param x The X position of the vehicle.
+ * @param y The Y position of the vehicle.
+ * @return \c EnteredStation where the train is to stop, nothing elsewhere.
+ */
+VehicleEnterTileStates TrainApproachStopAt(Train *v, MapLocation at, int x, int y)
+{
+	if (!IsRailStationPlatformAt(at) || !v->IsMovingFront()) return {};
+	StationID station_id = GetRailStationAt(at);
+	Vehicle *consist = v->First();
+	if (!consist->current_order.ShouldStopAtStation(consist, station_id)) return {};
+
+	int station_ahead;
+	int station_length;
+	int stop = GetTrainStopLocation(station_id, at, v, &station_ahead, &station_length);
+
+	/* Stop whenever that amount of station ahead + the distance from the
+	 * begin of the platform to the stop location is longer than the length
+	 * of the platform. Station ahead 'includes' the current tile where the
+	 * vehicle is on, so we need to subtract that. */
+	if (stop + station_ahead - (int)TILE_SIZE >= station_length) return {};
+
+	DiagDirection dir = DirToDiagDir(v->GetMovingDirection());
+
+	x &= 0xF;
+	y &= 0xF;
+
+	if (DiagDirToAxis(dir) != Axis::X) std::swap(x, y);
+	if (y == TILE_SIZE / 2) {
+		if (dir != DiagDirection::SE && dir != DiagDirection::SW) x = TILE_SIZE - 1 - x;
+		stop &= TILE_SIZE - 1;
+
+		if (x == stop) {
+			return VehicleEnterTileState::EnteredStation; // enter station
+		} else if (x < stop) {
+			v->vehstatus.Set(VehState::TrainSlowing);
+			uint16_t spd = std::max(0, (stop - x) * 20 - 15);
+			if (spd < v->cur_speed) v->cur_speed = spd;
+		}
+	}
+	return {};
+}
+
 /** @copydoc VehicleEnterTileProc */
 static VehicleEnterTileStates VehicleEnterTile_Station(Vehicle *v, TileIndex tile, int x, int y)
 {
 	if (v->type == VehicleType::Train) {
-		StationID station_id = GetStationIndex(tile);
-		if (!IsRailStation(tile) || !v->IsMovingFront()) return {};
-		Vehicle *consist = v->First();
-		if (!consist->current_order.ShouldStopAtStation(consist, station_id)) return {};
-
-		int station_ahead;
-		int station_length;
-		int stop = GetTrainStopLocation(station_id, tile, Train::From(v), &station_ahead, &station_length);
-
-		/* Stop whenever that amount of station ahead + the distance from the
-		 * begin of the platform to the stop location is longer than the length
-		 * of the platform. Station ahead 'includes' the current tile where the
-		 * vehicle is on, so we need to subtract that. */
-		if (stop + station_ahead - (int)TILE_SIZE >= station_length) return {};
-
-		DiagDirection dir = DirToDiagDir(v->GetMovingDirection());
-
-		x &= 0xF;
-		y &= 0xF;
-
-		if (DiagDirToAxis(dir) != Axis::X) std::swap(x, y);
-		if (y == TILE_SIZE / 2) {
-			if (dir != DiagDirection::SE && dir != DiagDirection::SW) x = TILE_SIZE - 1 - x;
-			stop &= TILE_SIZE - 1;
-
-			if (x == stop) {
-				return VehicleEnterTileState::EnteredStation; // enter station
-			} else if (x < stop) {
-				v->vehstatus.Set(VehState::TrainSlowing);
-				uint16_t spd = std::max(0, (stop - x) * 20 - 15);
-				if (spd < v->cur_speed) v->cur_speed = spd;
-			}
-		}
+		return TrainApproachStopAt(Train::From(v), OnSurface(tile), x, y);
 	} else if (v->type == VehicleType::Road) {
 		RoadVehicle *rv = RoadVehicle::From(v);
 		if (rv->state < RVSB_IN_ROAD_STOP && !IsReversingRoadTrackdir(static_cast<Trackdir>(rv->state)) && rv->frame == 0) {

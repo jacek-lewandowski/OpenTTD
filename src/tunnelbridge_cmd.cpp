@@ -37,6 +37,7 @@
 #include "water.h"
 #include "company_gui.h"
 #include "tunnelbridge_cmd.h"
+#include "underground/underground_ramp.h"
 #include "landscape_cmd.h"
 #include "terraform_cmd.h"
 
@@ -593,7 +594,7 @@ CommandCost CmdBuildBridge(DoCommandFlags flags, TileIndex tile_end, TileIndex t
 
 	if (flags.Test(DoCommandFlag::Execute) && transport_type == TransportType::Rail) {
 		Track track = AxisToTrack(direction);
-		AddSideToSignalBuffer(tile_start, DiagDirection::Invalid, company);
+		AddSideToSignalBuffer(OnSurface(tile_start), DiagDirection::Invalid, company);
 		YapfNotifyTrackLayoutChange(tile_start, track);
 	}
 
@@ -715,6 +716,9 @@ CommandCost CmdBuildTunnel(DoCommandFlags flags, TileIndex start_tile, Transport
 			return CommandCost(STR_ERROR_ANOTHER_TUNNEL_IN_THE_WAY);
 		}
 
+		/* Ramps run below the surface; a tunnel meets one at the two heights of the step on this tile. */
+		if (IsRampInTunnelWay(end_tile, start_z)) return CommandCost(STR_ERROR_ANOTHER_TUNNEL_IN_THE_WAY);
+
 		tiles++;
 		if (tiles == tiles_bump) {
 			tiles_coef++;
@@ -790,7 +794,7 @@ CommandCost CmdBuildTunnel(DoCommandFlags flags, TileIndex start_tile, Transport
 			if (c != nullptr) c->infrastructure.rail[railtype] += num_pieces;
 			MakeRailTunnel(start_tile, company, direction,                 railtype);
 			MakeRailTunnel(end_tile,   company, ReverseDiagDir(direction), railtype);
-			AddSideToSignalBuffer(start_tile, DiagDirection::Invalid, company);
+			AddSideToSignalBuffer(OnSurface(start_tile), DiagDirection::Invalid, company);
 			YapfNotifyTrackLayoutChange(start_tile, DiagDirToDiagTrack(direction));
 		} else {
 			if (c != nullptr) c->infrastructure.road[roadtype] += num_pieces * 2; // A full diagonal road has two road bits.
@@ -912,8 +916,8 @@ static CommandCost DoClearTunnel(TileIndex tile, DoCommandFlags flags)
 			DoClearSquare(endtile);
 
 			/* cannot use DiagDirection::Invalid for signal update because the tunnel doesn't exist anymore */
-			AddSideToSignalBuffer(tile,    ReverseDiagDir(dir), owner);
-			AddSideToSignalBuffer(endtile, dir,                 owner);
+			AddSideToSignalBuffer(OnSurface(tile),    ReverseDiagDir(dir), owner);
+			AddSideToSignalBuffer(OnSurface(endtile), dir,                 owner);
 
 			YapfNotifyTrackLayoutChange(tile,    track);
 			YapfNotifyTrackLayoutChange(endtile, track);
@@ -1010,8 +1014,8 @@ static CommandCost DoClearBridge(TileIndex tile, DoCommandFlags flags)
 
 		if (rail) {
 			/* cannot use DiagDirection::Invalid for signal update because the bridge doesn't exist anymore */
-			AddSideToSignalBuffer(tile,    ReverseDiagDir(direction), owner);
-			AddSideToSignalBuffer(endtile, direction,                 owner);
+			AddSideToSignalBuffer(OnSurface(tile),    ReverseDiagDir(direction), owner);
+			AddSideToSignalBuffer(OnSurface(endtile), direction,                 owner);
 
 			Track track = DiagDirToDiagTrack(direction);
 			YapfNotifyTrackLayoutChange(tile,    track);
@@ -1266,6 +1270,172 @@ static void DrawBridgeRoadBits(TileIndex head_tile, int x, int y, int z, int off
 }
 
 /**
+ * Draw the mouth of a way underground on a slope: a tunnel's, or a ramp's, which looks the same.
+ * @param ti The tile.
+ * @param tunnelbridge_direction The way into the hill.
+ * @param transport_type Rail or road.
+ * @param railtype The rail type, for rail.
+ * @param road_rt The road type, or \c INVALID_ROADTYPE.
+ * @param tram_rt The tram type, or \c INVALID_ROADTYPE.
+ * @param snow_or_desert Whether the mouth lies in snow or desert.
+ * @param reserved Whether a path is reserved through it.
+ */
+void DrawTunnelMouth(TileInfo *ti, DiagDirection tunnelbridge_direction, TransportType transport_type, RailType railtype, RoadType road_rt, RoadType tram_rt, bool snow_or_desert, bool reserved)
+{
+	/* Front view of tunnel bounding boxes:
+	 *
+	 *   122223  <- BB_Z_SEPARATOR
+	 *   1    3
+	 *   1    3                1,3 = empty helper BB
+	 *   1    3                  2 = SpriteCombine of tunnel-roof and catenary (tram & elrail)
+	 *
+	 */
+
+	 /* Tunnel sprites are positioned at 15,15, but the bounding box covers most of the tile. */
+	static constexpr DiagDirectionIndexArray<SpriteBounds> roof_bounds{{{
+		{{0, 1, BB_Z_SEPARATOR}, {TILE_SIZE, TILE_SIZE - 1, 1}, {TILE_SIZE - 1, TILE_SIZE - 2, -BB_Z_SEPARATOR}}, // NE
+		{{1, 0, BB_Z_SEPARATOR}, {TILE_SIZE - 1, TILE_SIZE, 1}, {TILE_SIZE - 2, TILE_SIZE - 1, -BB_Z_SEPARATOR}}, // SE
+		{{0, 1, BB_Z_SEPARATOR}, {TILE_SIZE, TILE_SIZE - 1, 1}, {TILE_SIZE - 1, TILE_SIZE - 2, -BB_Z_SEPARATOR}}, // SW
+		{{1, 0, BB_Z_SEPARATOR}, {TILE_SIZE - 1, TILE_SIZE, 1}, {TILE_SIZE - 2, TILE_SIZE - 1, -BB_Z_SEPARATOR}}, // NW
+	}}};
+
+	/* Catenary sprites are positioned at 0,0, with the same bounding box as above. */
+	static constexpr DiagDirectionIndexArray<SpriteBounds> catenary_bounds{{{
+		{{0, 1, BB_Z_SEPARATOR}, {TILE_SIZE, TILE_SIZE - 1, 1}, {0, -1, -BB_Z_SEPARATOR}}, // NE
+		{{1, 0, BB_Z_SEPARATOR}, {TILE_SIZE - 1, TILE_SIZE, 1}, {-1, 0, -BB_Z_SEPARATOR}}, // SE
+		{{0, 1, BB_Z_SEPARATOR}, {TILE_SIZE, TILE_SIZE - 1, 1}, {0, -1, -BB_Z_SEPARATOR}}, // SW
+		{{1, 0, BB_Z_SEPARATOR}, {TILE_SIZE - 1, TILE_SIZE, 1}, {-1, 0, -BB_Z_SEPARATOR}}, // NW
+	}}};
+
+	static constexpr DiagDirectionIndexArray<SpriteBounds> rear_sep{{{
+		{{}, {TILE_SIZE, 1, TILE_HEIGHT}, {}}, // NE
+		{{}, {1, TILE_SIZE, TILE_HEIGHT}, {}}, // SE
+		{{}, {TILE_SIZE, 1, TILE_HEIGHT}, {}}, // SW
+		{{}, {1, TILE_SIZE, TILE_HEIGHT}, {}}, // NW
+	}}};
+
+	static constexpr DiagDirectionIndexArray<SpriteBounds> front_sep{{{
+		{{0, TILE_SIZE - 1, 0}, {TILE_SIZE, 1, TILE_HEIGHT}, {}}, // NE
+		{{TILE_SIZE - 1, 0, 0}, {1, TILE_SIZE, TILE_HEIGHT}, {}}, // SE
+		{{0, TILE_SIZE - 1, 0}, {TILE_SIZE, 1, TILE_HEIGHT}, {}}, // SW
+		{{TILE_SIZE - 1, 0, 0}, {1, TILE_SIZE, TILE_HEIGHT}, {}}, // NW
+	}}};
+
+	bool catenary = false;
+
+	SpriteID image;
+	SpriteID railtype_overlay = 0;
+	if (transport_type == TransportType::Rail) {
+		const RailTypeInfo *rti = GetRailTypeInfo(railtype);
+		image = rti->base_sprites.tunnel;
+		if (rti->UsesOverlay()) {
+			/* Check if the railtype has custom tunnel portals. */
+			railtype_overlay = GetCustomRailSprite(rti, ti->tile, RailSpriteType::TunnelPortal);
+			if (railtype_overlay != 0) image = SPR_RAILTYPE_TUNNEL_BASE; // Draw blank grass tunnel base.
+		}
+	} else {
+		image = SPR_TUNNEL_ENTRY_REAR_ROAD;
+	}
+
+	if (snow_or_desert) image += railtype_overlay != 0 ? 8 : 32;
+
+	image += to_underlying(tunnelbridge_direction) * 2;
+	DrawGroundSprite(image, PAL_NONE);
+
+	if (transport_type == TransportType::Road) {
+		const RoadTypeInfo *road_rti = road_rt == INVALID_ROADTYPE ? nullptr : GetRoadTypeInfo(road_rt);
+		const RoadTypeInfo *tram_rti = tram_rt == INVALID_ROADTYPE ? nullptr : GetRoadTypeInfo(tram_rt);
+		uint sprite_offset = DiagDirToAxis(tunnelbridge_direction) == Axis::X ? 1 : 0;
+		bool draw_underlay = true;
+
+		/* Road underlay takes precedence over tram */
+		if (road_rti != nullptr) {
+			if (road_rti->UsesOverlay()) {
+				SpriteID ground = GetCustomRoadSprite(road_rti, ti->tile, RoadSpriteType::Tunnel);
+				if (ground != 0) {
+					DrawGroundSprite(ground + to_underlying(tunnelbridge_direction), PAL_NONE);
+					draw_underlay = false;
+				}
+			}
+		} else {
+			if (tram_rti->UsesOverlay()) {
+				SpriteID ground = GetCustomRoadSprite(tram_rti, ti->tile, RoadSpriteType::Tunnel);
+				if (ground != 0) {
+					DrawGroundSprite(ground + to_underlying(tunnelbridge_direction), PAL_NONE);
+					draw_underlay = false;
+				}
+			}
+		}
+
+		DrawRoadOverlays(ti, PAL_NONE, road_rti, tram_rti, sprite_offset, sprite_offset, draw_underlay);
+
+		/* Road catenary takes precedence over tram */
+		SpriteID catenary_sprite_base = 0;
+		if (road_rti != nullptr && HasRoadCatenaryDrawn(road_rt)) {
+			catenary_sprite_base = GetCustomRoadSprite(road_rti, ti->tile, RoadSpriteType::CatenaryFront);
+			if (catenary_sprite_base == 0) {
+				catenary_sprite_base = SPR_TRAMWAY_TUNNEL_WIRES;
+			} else {
+				catenary_sprite_base += NUM_SLOPES;
+			}
+		} else if (tram_rti != nullptr && HasRoadCatenaryDrawn(tram_rt)) {
+			catenary_sprite_base = GetCustomRoadSprite(tram_rti, ti->tile, RoadSpriteType::CatenaryFront);
+			if (catenary_sprite_base == 0) {
+				catenary_sprite_base = SPR_TRAMWAY_TUNNEL_WIRES;
+			} else {
+				catenary_sprite_base += NUM_SLOPES;
+			}
+		}
+
+		if (catenary_sprite_base != 0) {
+			catenary = true;
+			StartSpriteCombine();
+			AddSortableSpriteToDraw(catenary_sprite_base + to_underlying(tunnelbridge_direction), PAL_NONE, *ti, catenary_bounds[tunnelbridge_direction], IsTransparencySet(TransparencyOption::Catenary));
+		}
+	} else {
+		const RailTypeInfo *rti = GetRailTypeInfo(railtype);
+		if (rti->UsesOverlay()) {
+			SpriteID surface = GetCustomRailSprite(rti, ti->tile, RailSpriteType::Tunnel);
+			if (surface != 0) DrawGroundSprite(surface + to_underlying(tunnelbridge_direction), PAL_NONE);
+		}
+
+		/* PBS debugging, draw reserved tracks darker */
+		if (_game_mode != GameMode::Menu && _settings_client.gui.show_track_reservation && reserved) {
+			if (rti->UsesOverlay()) {
+				SpriteID overlay = GetCustomRailSprite(rti, ti->tile, RailSpriteType::Overlay);
+				DrawGroundSprite(overlay + RailTrackOffset::X + to_underlying(DiagDirToAxis(tunnelbridge_direction)), PALETTE_CRASH);
+			} else {
+				DrawGroundSprite(DiagDirToAxis(tunnelbridge_direction) == Axis::X ? rti->base_sprites.single_x : rti->base_sprites.single_y, PALETTE_CRASH);
+			}
+		}
+
+		if (HasRailCatenaryDrawn(railtype)) {
+			/* Maybe draw pylons on the entry side */
+			DrawRailCatenary(ti);
+
+			catenary = true;
+			StartSpriteCombine();
+			/* Draw wire above the ramp */
+			DrawRailCatenaryOnTunnel(ti);
+		}
+	}
+
+	if (railtype_overlay != 0 && !catenary) StartSpriteCombine();
+
+	AddSortableSpriteToDraw(image + 1, PAL_NONE, *ti, roof_bounds[tunnelbridge_direction], false);
+	/* Draw railtype tunnel portal overlay if defined. */
+	if (railtype_overlay != 0) AddSortableSpriteToDraw(railtype_overlay + to_underlying(tunnelbridge_direction), PAL_NONE, *ti, roof_bounds[tunnelbridge_direction], false);
+
+	if (catenary || railtype_overlay != 0) EndSpriteCombine();
+
+	/* Add helper BB for sprite sorting that separates the tunnel from things beside of it. */
+	AddSortableSpriteToDraw(SPR_EMPTY_BOUNDING_BOX, PAL_NONE, *ti, rear_sep[tunnelbridge_direction]);
+	AddSortableSpriteToDraw(SPR_EMPTY_BOUNDING_BOX, PAL_NONE, *ti, front_sep[tunnelbridge_direction]);
+
+	DrawBridgeMiddle(ti, BridgePillarFlag::EdgeNE + tunnelbridge_direction);
+}
+
+/**
  * @copydoc DrawTileProc
  *
  * Draws a tunnel of bridge tile.
@@ -1285,159 +1455,10 @@ static void DrawTile_TunnelBridge(TileInfo *ti)
 	DiagDirection tunnelbridge_direction = GetTunnelBridgeDirection(ti->tile);
 
 	if (IsTunnel(ti->tile)) {
-		/* Front view of tunnel bounding boxes:
-		 *
-		 *   122223  <- BB_Z_SEPARATOR
-		 *   1    3
-		 *   1    3                1,3 = empty helper BB
-		 *   1    3                  2 = SpriteCombine of tunnel-roof and catenary (tram & elrail)
-		 *
-		 */
-
-		 /* Tunnel sprites are positioned at 15,15, but the bounding box covers most of the tile. */
-		static constexpr DiagDirectionIndexArray<SpriteBounds> roof_bounds{{{
-			{{0, 1, BB_Z_SEPARATOR}, {TILE_SIZE, TILE_SIZE - 1, 1}, {TILE_SIZE - 1, TILE_SIZE - 2, -BB_Z_SEPARATOR}}, // NE
-			{{1, 0, BB_Z_SEPARATOR}, {TILE_SIZE - 1, TILE_SIZE, 1}, {TILE_SIZE - 2, TILE_SIZE - 1, -BB_Z_SEPARATOR}}, // SE
-			{{0, 1, BB_Z_SEPARATOR}, {TILE_SIZE, TILE_SIZE - 1, 1}, {TILE_SIZE - 1, TILE_SIZE - 2, -BB_Z_SEPARATOR}}, // SW
-			{{1, 0, BB_Z_SEPARATOR}, {TILE_SIZE - 1, TILE_SIZE, 1}, {TILE_SIZE - 2, TILE_SIZE - 1, -BB_Z_SEPARATOR}}, // NW
-		}}};
-
-		/* Catenary sprites are positioned at 0,0, with the same bounding box as above. */
-		static constexpr DiagDirectionIndexArray<SpriteBounds> catenary_bounds{{{
-			{{0, 1, BB_Z_SEPARATOR}, {TILE_SIZE, TILE_SIZE - 1, 1}, {0, -1, -BB_Z_SEPARATOR}}, // NE
-			{{1, 0, BB_Z_SEPARATOR}, {TILE_SIZE - 1, TILE_SIZE, 1}, {-1, 0, -BB_Z_SEPARATOR}}, // SE
-			{{0, 1, BB_Z_SEPARATOR}, {TILE_SIZE, TILE_SIZE - 1, 1}, {0, -1, -BB_Z_SEPARATOR}}, // SW
-			{{1, 0, BB_Z_SEPARATOR}, {TILE_SIZE - 1, TILE_SIZE, 1}, {-1, 0, -BB_Z_SEPARATOR}}, // NW
-		}}};
-
-		static constexpr DiagDirectionIndexArray<SpriteBounds> rear_sep{{{
-			{{}, {TILE_SIZE, 1, TILE_HEIGHT}, {}}, // NE
-			{{}, {1, TILE_SIZE, TILE_HEIGHT}, {}}, // SE
-			{{}, {TILE_SIZE, 1, TILE_HEIGHT}, {}}, // SW
-			{{}, {1, TILE_SIZE, TILE_HEIGHT}, {}}, // NW
-		}}};
-
-		static constexpr DiagDirectionIndexArray<SpriteBounds> front_sep{{{
-			{{0, TILE_SIZE - 1, 0}, {TILE_SIZE, 1, TILE_HEIGHT}, {}}, // NE
-			{{TILE_SIZE - 1, 0, 0}, {1, TILE_SIZE, TILE_HEIGHT}, {}}, // SE
-			{{0, TILE_SIZE - 1, 0}, {TILE_SIZE, 1, TILE_HEIGHT}, {}}, // SW
-			{{TILE_SIZE - 1, 0, 0}, {1, TILE_SIZE, TILE_HEIGHT}, {}}, // NW
-		}}};
-
-		bool catenary = false;
-
-		SpriteID image;
-		SpriteID railtype_overlay = 0;
-		if (transport_type == TransportType::Rail) {
-			const RailTypeInfo *rti = GetRailTypeInfo(GetRailType(ti->tile));
-			image = rti->base_sprites.tunnel;
-			if (rti->UsesOverlay()) {
-				/* Check if the railtype has custom tunnel portals. */
-				railtype_overlay = GetCustomRailSprite(rti, ti->tile, RailSpriteType::TunnelPortal);
-				if (railtype_overlay != 0) image = SPR_RAILTYPE_TUNNEL_BASE; // Draw blank grass tunnel base.
-			}
-		} else {
-			image = SPR_TUNNEL_ENTRY_REAR_ROAD;
-		}
-
-		if (HasTunnelBridgeSnowOrDesert(ti->tile)) image += railtype_overlay != 0 ? 8 : 32;
-
-		image += to_underlying(tunnelbridge_direction) * 2;
-		DrawGroundSprite(image, PAL_NONE);
-
-		if (transport_type == TransportType::Road) {
-			RoadType road_rt = GetRoadTypeRoad(ti->tile);
-			RoadType tram_rt = GetRoadTypeTram(ti->tile);
-			const RoadTypeInfo *road_rti = road_rt == INVALID_ROADTYPE ? nullptr : GetRoadTypeInfo(road_rt);
-			const RoadTypeInfo *tram_rti = tram_rt == INVALID_ROADTYPE ? nullptr : GetRoadTypeInfo(tram_rt);
-			uint sprite_offset = DiagDirToAxis(tunnelbridge_direction) == Axis::X ? 1 : 0;
-			bool draw_underlay = true;
-
-			/* Road underlay takes precedence over tram */
-			if (road_rti != nullptr) {
-				if (road_rti->UsesOverlay()) {
-					SpriteID ground = GetCustomRoadSprite(road_rti, ti->tile, RoadSpriteType::Tunnel);
-					if (ground != 0) {
-						DrawGroundSprite(ground + to_underlying(tunnelbridge_direction), PAL_NONE);
-						draw_underlay = false;
-					}
-				}
-			} else {
-				if (tram_rti->UsesOverlay()) {
-					SpriteID ground = GetCustomRoadSprite(tram_rti, ti->tile, RoadSpriteType::Tunnel);
-					if (ground != 0) {
-						DrawGroundSprite(ground + to_underlying(tunnelbridge_direction), PAL_NONE);
-						draw_underlay = false;
-					}
-				}
-			}
-
-			DrawRoadOverlays(ti, PAL_NONE, road_rti, tram_rti, sprite_offset, sprite_offset, draw_underlay);
-
-			/* Road catenary takes precedence over tram */
-			SpriteID catenary_sprite_base = 0;
-			if (road_rti != nullptr && HasRoadCatenaryDrawn(road_rt)) {
-				catenary_sprite_base = GetCustomRoadSprite(road_rti, ti->tile, RoadSpriteType::CatenaryFront);
-				if (catenary_sprite_base == 0) {
-					catenary_sprite_base = SPR_TRAMWAY_TUNNEL_WIRES;
-				} else {
-					catenary_sprite_base += NUM_SLOPES;
-				}
-			} else if (tram_rti != nullptr && HasRoadCatenaryDrawn(tram_rt)) {
-				catenary_sprite_base = GetCustomRoadSprite(tram_rti, ti->tile, RoadSpriteType::CatenaryFront);
-				if (catenary_sprite_base == 0) {
-					catenary_sprite_base = SPR_TRAMWAY_TUNNEL_WIRES;
-				} else {
-					catenary_sprite_base += NUM_SLOPES;
-				}
-			}
-
-			if (catenary_sprite_base != 0) {
-				catenary = true;
-				StartSpriteCombine();
-				AddSortableSpriteToDraw(catenary_sprite_base + to_underlying(tunnelbridge_direction), PAL_NONE, *ti, catenary_bounds[tunnelbridge_direction], IsTransparencySet(TransparencyOption::Catenary));
-			}
-		} else {
-			const RailTypeInfo *rti = GetRailTypeInfo(GetRailType(ti->tile));
-			if (rti->UsesOverlay()) {
-				SpriteID surface = GetCustomRailSprite(rti, ti->tile, RailSpriteType::Tunnel);
-				if (surface != 0) DrawGroundSprite(surface + to_underlying(tunnelbridge_direction), PAL_NONE);
-			}
-
-			/* PBS debugging, draw reserved tracks darker */
-			if (_game_mode != GameMode::Menu && _settings_client.gui.show_track_reservation && HasTunnelBridgeReservation(ti->tile)) {
-				if (rti->UsesOverlay()) {
-					SpriteID overlay = GetCustomRailSprite(rti, ti->tile, RailSpriteType::Overlay);
-					DrawGroundSprite(overlay + RailTrackOffset::X + to_underlying(DiagDirToAxis(tunnelbridge_direction)), PALETTE_CRASH);
-				} else {
-					DrawGroundSprite(DiagDirToAxis(tunnelbridge_direction) == Axis::X ? rti->base_sprites.single_x : rti->base_sprites.single_y, PALETTE_CRASH);
-				}
-			}
-
-			if (HasRailCatenaryDrawn(GetRailType(ti->tile))) {
-				/* Maybe draw pylons on the entry side */
-				DrawRailCatenary(ti);
-
-				catenary = true;
-				StartSpriteCombine();
-				/* Draw wire above the ramp */
-				DrawRailCatenaryOnTunnel(ti);
-			}
-		}
-
-		if (railtype_overlay != 0 && !catenary) StartSpriteCombine();
-
-		AddSortableSpriteToDraw(image + 1, PAL_NONE, *ti, roof_bounds[tunnelbridge_direction], false);
-		/* Draw railtype tunnel portal overlay if defined. */
-		if (railtype_overlay != 0) AddSortableSpriteToDraw(railtype_overlay + to_underlying(tunnelbridge_direction), PAL_NONE, *ti, roof_bounds[tunnelbridge_direction], false);
-
-		if (catenary || railtype_overlay != 0) EndSpriteCombine();
-
-		/* Add helper BB for sprite sorting that separates the tunnel from things beside of it. */
-		AddSortableSpriteToDraw(SPR_EMPTY_BOUNDING_BOX, PAL_NONE, *ti, rear_sep[tunnelbridge_direction]);
-		AddSortableSpriteToDraw(SPR_EMPTY_BOUNDING_BOX, PAL_NONE, *ti, front_sep[tunnelbridge_direction]);
-
-		DrawBridgeMiddle(ti, BridgePillarFlag::EdgeNE + tunnelbridge_direction);
+		const bool rail = transport_type == TransportType::Rail;
+		DrawTunnelMouth(ti, tunnelbridge_direction, transport_type, rail ? GetRailType(ti->tile) : INVALID_RAILTYPE,
+				rail ? INVALID_ROADTYPE : GetRoadTypeRoad(ti->tile), rail ? INVALID_ROADTYPE : GetRoadTypeTram(ti->tile),
+				HasTunnelBridgeSnowOrDesert(ti->tile), rail && HasTunnelBridgeReservation(ti->tile));
 	} else { // IsBridge(ti->tile)
 		DrawFoundation(ti, GetBridgeFoundation(ti->tileh, DiagDirToAxis(tunnelbridge_direction)));
 		bool is_custom_layout = false; // Set if rail/road bridge uses a custom layout.
@@ -1619,7 +1640,8 @@ void DrawBridgeMiddle(const TileInfo *ti, BridgePillarFlags blocked_pillars)
 	 *
 	 */
 
-	if (!IsBridgeAbove(ti->tile)) return;
+	/* A bridge over a building is no part of its shape. */
+	if (!IsBridgeAbove(ti->tile) || IsDrawingShapes()) return;
 
 	TileIndex rampnorth = GetNorthernBridgeEnd(ti->tile);
 	TileIndex rampsouth = GetSouthernBridgeEnd(ti->tile);

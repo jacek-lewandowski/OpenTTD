@@ -117,5 +117,6 @@ NetworkAddress ParseConnectionString(std::string_view connection_string, uint16_
 std::string NormalizeConnectionString(std::string_view connection_string, uint16_t default_port);
 
 void ClientNetworkEmergencySave();
+void ShowClientConnectionLostError();
 
 #endif /* NETWORK_INTERNAL_H */

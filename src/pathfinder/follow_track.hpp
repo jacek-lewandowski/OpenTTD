@@ -18,14 +18,19 @@
 #include "../tunnelbridge.h"
 #include "../tunnelbridge_map.h"
 #include "../depot_map.h"
+#include "../underground/rail_location.h"
+#include "../underground/ramp_mouth_map.h"
 #include "pathfinder_func.h"
 
 /**
  * Track follower helper template class (can serve pathfinders and vehicle
  *  controllers). See 6 different typedefs below for 3 different transport
  *  types w/ or w/o 90-deg turns allowed
+ *
+ * With \c Tboth_levels the follower goes over the surface and the underground: a tile then has a level, and the
+ * levels meet at the outer edge of a ramp mouth. Without it every tile is one of the surface.
  */
-template <TransportType Ttr_type_, typename VehicleType, bool T90deg_turns_allowed_ = true, bool Tmask_reserved_tracks = false>
+template <TransportType Ttr_type_, typename VehicleType, bool T90deg_turns_allowed_ = true, bool Tmask_reserved_tracks = false, bool Tboth_levels = false>
 struct CFollowTrackT {
 	/** Errors encountered when attempting to follow tracks. */
 	enum class ErrorCode : uint8_t {
@@ -50,6 +55,10 @@ struct CFollowTrackT {
 	int tiles_skipped; ///< number of skipped tunnel or station tiles
 	ErrorCode err;
 	RailTypes railtypes;
+	MapLevel old_level = MapLevel::Surface; ///< Level of #old_tile; always the surface unless both levels are followed.
+	MapLevel new_level = MapLevel::Surface; ///< Level of #new_tile.
+	/** The last Follow stopped at the outer edge of a mouth whose ramp has track of the company. The rail type is not part of this: see CanUseRailTypeAt. */
+	bool at_mouth = false;
 
 	inline CFollowTrackT(const VehicleType *v = nullptr, RailTypes railtype_override = INVALID_RAILTYPES)
 	{
@@ -126,8 +135,35 @@ struct CFollowTrackT {
 	 * @param old_td The track direction on the previous tile.
 	 * @return \c true iff there are one or more tracks to follow on the next tile (\c new_tile).
 	 */
-	inline bool Follow(TileIndex old_tile, Trackdir old_td)
+	inline bool Follow(MapLocation old, Trackdir old_td) requires Tboth_levels
 	{
+		this->old_level = old.level;
+		return this->FollowFrom(old.tile, old_td);
+	}
+
+	/** Follow() on the surface. A follower over both levels takes no bare tile, so that no caller forgets the level. */
+	inline bool Follow(TileIndex old_tile, Trackdir old_td) requires (!Tboth_levels)
+	{
+		return this->FollowFrom(old_tile, old_td);
+	}
+
+	/** Whether a level is not the surface; known to the compiler where only the surface is followed. */
+	[[debug_inline]] static inline bool IsBelow(MapLevel level) { return Tboth_levels && level != MapLevel::Surface; }
+
+private:
+	/** The rail type of the track at a tile of a level. */
+	inline RailType GetRailTypeOn(MapLevel level, TileIndex tile) const
+	{
+		return IsBelow(level) ? GetRailTypeAt({level, tile}) : GetTileRailType(tile);
+	}
+
+	inline bool FollowFrom(TileIndex old_tile, Trackdir old_td)
+	{
+		if constexpr (Tboth_levels) {
+			this->new_level = MapLevel::Surface;
+		} else if constexpr (Ttr_type_ == TransportType::Rail) {
+			this->at_mouth = false;
+		}
 		this->old_tile = old_tile;
 		this->old_td = old_td;
 		this->err = ErrorCode::None;
@@ -135,15 +171,18 @@ struct CFollowTrackT {
 		assert([&]() {
 			if (this->IsTram() && this->GetSingleTramBit(this->old_tile) != DiagDirection::Invalid) return true; // Skip the check for single tram bits
 			const RoadTramType sub_mode = (IsRoadTT() && this->veh != nullptr) ? (this->IsTram() ? RoadTramType::Tram : RoadTramType::Road) : RoadTramType::Invalid;
-			const TrackdirBits old_tile_valid_dirs = GetTileTrackStatus(this->old_tile, TT(), sub_mode).trackdirs;
+			const TrackdirBits old_tile_valid_dirs = IsBelow(this->old_level) ? GetRailTrackStatus({this->old_level, this->old_tile}).trackdirs : GetTileTrackStatus(this->old_tile, TT(), sub_mode).trackdirs;
 			return old_tile_valid_dirs.Any(TrackdirToTrackdirBits(this->old_td));
 		}());
 
 		this->exitdir = TrackdirToExitdir(this->old_td);
-		if (this->ForcedReverse()) return true;
+		if (!IsBelow(this->old_level) && this->ForcedReverse()) return true;
 		if (!this->CanExitOldTile()) return false;
 		this->FollowTileExit();
-		if (!this->QueryNewTileTrackStatus()) return TryReverse();
+		if (!this->QueryNewTileTrackStatus()) {
+			if constexpr (!Tboth_levels && Ttr_type_ == TransportType::Rail) this->NoteMouth();
+			return TryReverse();
+		}
 		this->new_td_bits &= DiagdirReachesTrackdirs(this->exitdir);
 		if (this->new_td_bits.None() || !this->CanEnterNewTile()) {
 			/* In case we can't enter the next tile, but are
@@ -166,7 +205,7 @@ struct CFollowTrackT {
 
 			return false;
 		}
-		if ((!IsRailTT() && !Allow90degTurns()) || (IsRailTT() && Rail90DegTurnDisallowed(GetTileRailType(this->old_tile), GetTileRailType(this->new_tile), !Allow90degTurns()))) {
+		if ((!IsRailTT() && !Allow90degTurns()) || (IsRailTT() && Rail90DegTurnDisallowed(this->GetRailTypeOn(this->old_level, this->old_tile), this->GetRailTypeOn(this->new_level, this->new_tile), !Allow90degTurns()))) {
 			this->new_td_bits.Reset(TrackdirCrossesTrackdirs(this->old_td));
 			if (this->new_td_bits.None()) {
 				this->err = ErrorCode::SharpTurn;
@@ -174,6 +213,16 @@ struct CFollowTrackT {
 			}
 		}
 		return true;
+	}
+
+public:
+	/**
+	 * Whether the vehicle can use the rail type of the track at a location. A search asks this before it hands over
+	 * at a mouth: the note in #at_mouth may come from the cache that all trains share, so it cannot hold the answer.
+	 */
+	inline bool CanUseRailTypeAt(MapLocation location) const
+	{
+		return this->railtypes.None() || this->railtypes.Test(GetRailTypeAt(location));
 	}
 
 	inline bool MaskReservedTracks()
@@ -184,7 +233,7 @@ struct CFollowTrackT {
 			/* Check skipped station tiles as well. */
 			TileIndexDiff diff = TileOffsByDiagDir(this->exitdir);
 			for (TileIndex tile = this->new_tile - diff * this->tiles_skipped; tile != this->new_tile; tile += diff) {
-				if (HasStationReservation(tile)) {
+				if (IsBelow(this->new_level) ? HasPlatformReservationAt({this->new_level, tile}) : HasStationReservation(tile)) {
 					this->new_td_bits.Reset();
 					this->err = ErrorCode::Reserved;
 					return false;
@@ -192,7 +241,7 @@ struct CFollowTrackT {
 			}
 		}
 
-		TrackBits reserved = GetReservedTrackbits(this->new_tile);
+		TrackBits reserved = IsBelow(this->new_level) ? GetReservedTrackbits(MapLocation{this->new_level, this->new_tile}) : GetReservedTrackbits(this->new_tile);
 		/* Mask already reserved trackdirs. */
 		this->new_td_bits.Reset(TrackBitsToTrackdirBits(reserved));
 		/* Mask out all trackdirs that conflict with the reservation. */
@@ -216,7 +265,7 @@ protected:
 		this->tiles_skipped = 0;
 
 		/* extra handling for tunnels and bridges in our direction */
-		if (IsTileType(this->old_tile, TileType::TunnelBridge)) {
+		if (!IsBelow(this->old_level) && IsTileType(this->old_tile, TileType::TunnelBridge)) {
 			DiagDirection enterdir = GetTunnelBridgeDirection(this->old_tile);
 			if (enterdir == this->exitdir) {
 				/* we are entering the tunnel / bridge */
@@ -234,7 +283,18 @@ protected:
 		}
 
 		/* normal or station tile, do one step */
-		this->new_tile = TileAddByDiagDir(this->old_tile, this->exitdir);
+		if constexpr (Tboth_levels) {
+			const MapLocation next = RailStep({this->old_level, this->old_tile}, this->exitdir);
+			this->new_tile = next.tile;
+			this->new_level = next.level;
+			if (IsBelow(this->new_level)) {
+				/* Underground only rail has stations, and a follower over both levels is one for rail. */
+				this->is_station = GetRailStationAt(next) != StationID::Invalid();
+				return;
+			}
+		} else {
+			this->new_tile = TileAddByDiagDir(this->old_tile, this->exitdir);
+		}
 
 		/* special handling for stations */
 		if (IsRailTT() && HasStationTileRail(this->new_tile)) {
@@ -250,7 +310,9 @@ protected:
 	 */
 	inline bool QueryNewTileTrackStatus()
 	{
-		if (IsRailTT() && IsPlainRailTile(this->new_tile)) {
+		if (IsBelow(this->new_level)) {
+			this->new_td_bits = GetRailTrackStatus({this->new_level, this->new_tile}).trackdirs;
+		} else if (IsRailTT() && IsPlainRailTile(this->new_tile)) {
 			this->new_td_bits = TrackBitsToTrackdirBits(GetTrackBits(this->new_tile));
 		} else if (IsRoadTT()) {
 			this->new_td_bits = GetTrackdirBitsForRoad(this->new_tile, this->IsTram() ? RoadTramType::Tram : RoadTramType::Road);
@@ -301,6 +363,12 @@ protected:
 	 */
 	inline bool CanEnterNewTile()
 	{
+		if (IsBelow(this->new_level)) {
+			if (!this->CanEnterPiece({this->new_level, this->new_tile})) return false;
+			if (this->is_station) this->SkipToPlatformEnd(GetRailPlatformLength({this->new_level, this->new_tile}, this->exitdir));
+			return true;
+		}
+
 		if (IsRoadTT() && IsBayRoadStopTile(this->new_tile)) {
 			/* road stop can be entered from one direction only unless it's a drive-through stop */
 			DiagDirection exitdir = GetBayRoadStopDir(this->new_tile);
@@ -407,6 +475,41 @@ protected:
 	}
 
 	/**
+	 * A platform underground is passed in one step, as one on the surface is.
+	 * @param length The tiles of the platform from the one entered on.
+	 */
+	inline void SkipToPlatformEnd(uint length)
+	{
+		this->tiles_skipped = length - 1;
+		this->new_tile = TileAdd(this->new_tile, TileOffsByDiagDir(this->exitdir) * this->tiles_skipped);
+	}
+
+	/** Whether the owner and the rail type of an underground piece let us in; else #err says why not. */
+	inline bool CanEnterPiece(MapLocation location)
+	{
+		if (GetRailOwnerAt(location) != this->veh_owner) {
+			this->err = ErrorCode::NoWay;
+			return false;
+		}
+		if (!this->CanUseRailTypeAt(location)) {
+			this->err = ErrorCode::RailRoadType;
+			return false;
+		}
+		return true;
+	}
+
+	/**
+	 * The surface has no track at a mouth, so the surface follower ends there. Note whether track of the company goes on
+	 * below. The route search keeps the note with a stretch of track for every train that comes to it, so it says only
+	 * what the map says.
+	 */
+	inline void NoteMouth()
+	{
+		if (!IsRampMouthTile(this->new_tile) || GetRampMouthDirection(this->new_tile) != this->exitdir) return;
+		this->at_mouth = GetRailOwnerAt({MapLevel::Underground, this->new_tile}) == this->veh_owner;
+	}
+
+	/**
 	 * Are we forced to reverse the vehicle?
 	 * @return \c true iff we must reverse (in depots and single tram bits).
 	 */
@@ -480,14 +583,14 @@ public:
 		int max_speed = INT_MAX; // no limit
 
 		/* Check for on-bridge speed limit */
-		if (!IsWaterTT() && IsBridgeTile(this->old_tile)) {
+		if (!IsWaterTT() && !IsBelow(this->old_level) && IsBridgeTile(this->old_tile)) {
 			int spd = GetBridgeSpec(GetBridgeType(this->old_tile))->speed;
 			if (IsRoadTT()) spd *= 2;
 			max_speed = std::min(max_speed, spd);
 		}
 		/* Check for speed limit imposed by railtype */
 		if (IsRailTT()) {
-			uint16_t rail_speed = GetRailTypeInfo(GetRailType(this->old_tile))->max_speed;
+			uint16_t rail_speed = GetRailTypeInfo(IsBelow(this->old_level) ? GetRailTypeAt({this->old_level, this->old_tile}) : GetRailType(this->old_tile))->max_speed;
 			if (rail_speed > 0) max_speed = std::min<int>(max_speed, rail_speed);
 		}
 		if (IsRoadTT()) {
@@ -510,5 +613,11 @@ typedef CFollowTrackT<TransportType::Rail, Train, false> CFollowTrackRailNo90;
 
 typedef CFollowTrackT<TransportType::Rail, Train, true, true> CFollowTrackFreeRail;
 typedef CFollowTrackT<TransportType::Rail, Train, false, true> CFollowTrackFreeRailNo90;
+
+/* The same followers over both levels. */
+typedef CFollowTrackT<TransportType::Rail, Train, true, false, true> CFollowTrackRailLevels;
+typedef CFollowTrackT<TransportType::Rail, Train, false, false, true> CFollowTrackRailLevelsNo90;
+typedef CFollowTrackT<TransportType::Rail, Train, true, true, true> CFollowTrackFreeRailLevels;
+typedef CFollowTrackT<TransportType::Rail, Train, false, true, true> CFollowTrackFreeRailLevelsNo90;
 
 #endif /* FOLLOW_TRACK_HPP */

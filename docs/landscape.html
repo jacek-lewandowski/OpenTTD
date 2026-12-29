@@ -48,6 +48,7 @@
       <tr><td><tt>08</tt></td><td>Industries</td></tr>
       <tr><td><tt>09</tt></td><td>Tunnel / bridge</td></tr>
       <tr><td><tt>0A</tt></td><td>Objects</td></tr>
+      <tr><td><tt>0B</tt></td><td>Mouth of an underground ramp</td></tr>
      </table>
     </li>
     <li>
@@ -1665,8 +1666,24 @@
     </ul>
    </td>
   </tr>
+  <tr bgcolor="#CCCCCC">
+   <td valign=top nowrap><strong><a name="ClassB"><tt> B</tt></a></strong></td>
+   <td><strong><tt>Mouth of an underground ramp</tt></strong></td>
+  </tr>
   <tr>
-   <td colspan=2>Classes <tt>B</tt> through <tt>F</tt> are reserved. The presence
+   <td valign=top nowrap>&nbsp;</td>
+   <td>
+    The ramp itself, with its owner and rail type, is not in the map arrays but in the underground pieces (savegame chunk <tt>UGPC</tt>).
+    <ul>
+     <li>m1 bits 4..0: <a href="#OwnershipInfo">owner</a>, always <tt>10</tt> (no owner)</li>
+     <li>m5 bits 1..0: direction in which the ramp descends</li>
+     <li>m7 bit 5 set = on snow or desert</li>
+     <li>m2, m3, m4, m6, m8: 0</li>
+    </ul>
+   </td>
+  </tr>
+  <tr>
+   <td colspan=2>Classes <tt>C</tt> through <tt>F</tt> are reserved. The presence
       of a tile in one of the reserved classes will crash OTTD.</td>
   </tr>
  </table>

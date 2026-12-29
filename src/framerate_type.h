@@ -118,6 +118,9 @@ public:
 	static void Reset(PerformanceElement elem);
 };
 
+/** What an accumulated element has taken since it was last reset, in microseconds. */
+TimingMeasurement GetAccumulatedDuration(PerformanceElement elem);
+
 void ShowFramerateWindow();
 void ProcessPendingPerformanceMeasurements();
 

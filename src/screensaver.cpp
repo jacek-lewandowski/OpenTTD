@@ -17,6 +17,7 @@
 #include "timer/timer_game_tick.h"
 #include "vehicle_base.h"
 #include "vehicle_type.h"
+#include "viewport_func.h"
 #include "window_func.h"
 #include "window_gui.h"
 
@@ -134,6 +135,7 @@ static void SwitchVehicle(bool exit_on_invalid = true)
 	if (new_vehicle == nullptr) return;
 
 	/* Swap the main window over to following the new vehicle. */
+	ShowThingLevelInMainView();
 	main_win->viewport->CancelFollow(*main_win);
 	main_win->viewport->follow_vehicle = new_vehicle->index;
 }

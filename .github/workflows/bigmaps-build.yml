@@ -1,0 +1,171 @@
+# The fork's own build of the packages for players, from a pushed bigmaps-<number> tag made by
+# fork/tools/publish.py. The steps follow ci-windows.yml, release-windows.yml and release-linux.yml of the
+# original project, without signing, symbols, store and upload, and without secrets.
+name: Bigmaps build
+
+on:
+  push:
+    tags:
+    - 'bigmaps-*'
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows (x64)
+
+    runs-on: windows-latest
+
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v7
+
+    # The version string is the tag, and builds accept each other only if it is the same.
+    - name: Check the tag
+      shell: bash
+      run: |
+        [[ "${GITHUB_REF_NAME}" =~ ^bigmaps-[0-9]+$ ]]
+        git fetch --force --depth=1 origin "+refs/tags/${GITHUB_REF_NAME}:refs/tags/${GITHUB_REF_NAME}"
+        test "$(git tag --points-at HEAD)" = "${GITHUB_REF_NAME}"
+
+    - name: Setup vcpkg
+      id: vcpkg
+      uses: OpenTTD/actions/setup-vcpkg@v8
+
+    - name: Configure developer command prompt
+      uses: step-security/msvc-dev-cmd@v1
+      with:
+        arch: x64
+
+    - name: Build
+      shell: bash
+      run: |
+        mkdir build
+        cd build
+
+        report="${GITHUB_WORKSPACE}/fork/tools/build_errors.sh"
+        bash "${report}" configure.log cmake "${GITHUB_WORKSPACE}" \
+          -GNinja \
+          -DVCPKG_TARGET_TRIPLET=x64-windows-static \
+          -DCMAKE_TOOLCHAIN_FILE="${{ steps.vcpkg.outputs.vcpkg-cmake }}" \
+          -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+          # EOF
+
+        # -k 0: go on after an error, so that one run shows them all.
+        bash "${report}" build.log cmake --build . --target openttd -- -k 0
+        grep -F "_openttd_revision = \"${GITHUB_REF_NAME}\";" generated/rev.cpp
+
+    - name: Create bundles
+      shell: bash
+      run: |
+        cd build
+        cpack
+        rm -f bundles/*.sha256
+
+    - name: Store bundles
+      uses: actions/upload-artifact@v7
+      with:
+        name: openttd-${{ github.ref_name }}-windows-x64
+        path: build/bundles
+        if-no-files-found: error
+        retention-days: 30
+
+  linux:
+    name: Linux (x64, portable)
+
+    runs-on: ubuntu-latest
+    container:
+      # glibc 2.28, so the package runs on anything newer; the libraries are built in or packaged with it.
+      image: quay.io/pypa/manylinux_2_28_x86_64
+
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v7
+
+    - name: Check the tag
+      shell: bash
+      run: |
+        [[ "${GITHUB_REF_NAME}" =~ ^bigmaps-[0-9]+$ ]]
+        git config --global --add safe.directory "${GITHUB_WORKSPACE}"
+        git fetch --force --depth=1 origin "+refs/tags/${GITHUB_REF_NAME}:refs/tags/${GITHUB_REF_NAME}"
+        test "$(git tag --points-at HEAD)" = "${GITHUB_REF_NAME}"
+
+    - name: Install dependencies
+      run: |
+        yum install -y \
+          autoconf-archive \
+          perl-IPC-Cmd \
+          perl-Time-Piece \
+          wget \
+          zip \
+          # EOF
+
+        cp /usr/share/aclocal/* /usr/local/share/aclocal/
+
+        wget https://github.com/FluidSynth/fluidsynth/archive/v2.4.4.tar.gz
+        tar xf v2.4.4.tar.gz
+        (
+          cd fluidsynth-2.4.4
+          mkdir build
+          cd build
+          cmake .. -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_INSTALL_PREFIX=/usr
+          cmake --build . -j "$(nproc)"
+          cmake --install .
+        )
+        rm -rf fluidsynth-2.4.4 v2.4.4.tar.gz
+
+        yum install -y \
+          alsa-lib-devel \
+          pulseaudio-libs-devel \
+          pipewire-devel \
+          libX11-devel \
+          libXcursor-devel \
+          libXext-devel \
+          libXfixes-devel \
+          libXi-devel \
+          libxkbcommon-devel \
+          libXrandr-devel \
+          libXScrnSaver-devel \
+          mesa-libEGL-devel \
+          mesa-libGL-devel \
+          mesa-libGLES-devel \
+          wayland-devel \
+          wayland-protocols-devel \
+          # EOF
+
+    - name: Setup vcpkg
+      id: vcpkg
+      uses: OpenTTD/actions/setup-vcpkg@v8
+      with:
+        vcpkg-location: /vcpkg
+        mono-install-command: 'yum install -y mono-complete'
+
+    - name: Build
+      run: |
+        mkdir -p build
+        cd build
+
+        report="${GITHUB_WORKSPACE}/fork/tools/build_errors.sh"
+        bash "${report}" configure.log cmake "${GITHUB_WORKSPACE}" \
+          -DCMAKE_TOOLCHAIN_FILE=${{ steps.vcpkg.outputs.vcpkg-cmake }} \
+          -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+          -DOPTION_PACKAGE_DEPENDENCIES=ON \
+          # EOF
+
+        bash "${report}" build.log cmake --build . -j "$(nproc)" --target openttd -- -k
+        grep -F "_openttd_revision = \"${GITHUB_REF_NAME}\";" generated/rev.cpp
+
+    - name: Create bundles
+      run: |
+        cd "${GITHUB_WORKSPACE}/build"
+        cpack
+        rm -f bundles/*.sha256
+
+    - name: Store bundles
+      uses: actions/upload-artifact@v7
+      with:
+        name: openttd-${{ github.ref_name }}-linux-x64
+        path: build/bundles
+        if-no-files-found: error
+        retention-days: 30

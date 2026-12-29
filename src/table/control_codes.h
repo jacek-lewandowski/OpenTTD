@@ -169,6 +169,10 @@ enum StringControlCode : uint16_t {
 
 	/* Special printable symbols.
 	 * These are mapped to the original glyphs */
+	/* Signs of our own, at codes no picture of the base fonts is mapped to.
+	 * READ OUTSIDE: openttd.grf defines them; an older file beside a newer program draws no sign. */
+	SCC_SIGN_UNDERGROUND = SCC_SPRITE_START + 0x01, ///< Before a name in a view of the surface: the station is underground.
+	SCC_SIGN_SURFACE     = SCC_SPRITE_START + 0x02, ///< Before a name in a view of the underground: the station is on the surface.
 	SCC_LESS_THAN        = SCC_SPRITE_START + 0x3C,
 	SCC_GREATER_THAN     = SCC_SPRITE_START + 0x3E,
 	SCC_TOWN             = SCC_SPRITE_START + 0x9B,

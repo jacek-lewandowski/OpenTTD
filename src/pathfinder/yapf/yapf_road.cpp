@@ -14,6 +14,16 @@
 
 #include "../../safeguards.h"
 
+/**
+ * After how many tiles a road segment is cut. The longer side of the map, so that no straight road reaches it: a cut
+ * leaves one tile without its cost, which the estimate only bears with a bend before it. Never below 4096, the
+ * unmodified game's value, so that routes up to that size stay as there.
+ */
+static uint MaxRoadSegmentTiles()
+{
+	return std::max({UPSTREAM_MAX_MAP_SIZE, Map::SizeX(), Map::SizeY()});
+}
+
 
 template <class Types>
 class CYapfCostRoadT {
@@ -169,7 +179,7 @@ public:
 			/* move to the next tile */
 			tile = follower_local.new_tile;
 			trackdir = new_td;
-			if (tiles > MAX_MAP_SIZE) break;
+			if (tiles > MaxRoadSegmentTiles()) break;
 		}
 
 		/* save end of segment back to the node */

@@ -24,6 +24,8 @@ TransparencyOptions _transparency_lock; ///< Prevent these bits from flipping wi
 TransparencyOptions _invisibility_opt; ///< The bits that should be invisible.
 DisplayOptions _display_opt; ///< What do we want to draw/do?
 StationFacilities _facility_display_opt; ///< What station facilities to draw.
+bool _underground_station_names; ///< Show the names of stations that have a part underground.
+bool _surface_station_names; ///< Show the names of stations that have a part on the surface.
 
 class TransparenciesWindow : public Window
 {

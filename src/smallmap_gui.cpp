@@ -31,7 +31,10 @@
 #include "timer/timer_window.h"
 #include "smallmap_gui.h"
 #include "core/enum_type.hpp"
+#include "underground/underground_view.h"
 
+#include "underground/ramp_mouth_map.h"
+#include "underground/underground_ramp.h"
 #include "widgets/smallmap_widget.h"
 
 #include "table/strings.h"
@@ -378,6 +381,7 @@ static const EnumIndexArray<AndOr, TileType, TileType::MaxSize> _smallmap_contou
 	AndOr(MKCOLOUR_XXXX(PC_DARK_RED), MKCOLOUR_0000), // TileType::Industry
 	AndOr(MKCOLOUR_0000, MKCOLOUR_FFFF), // TileType::TunnelBridge
 	AndOr(MKCOLOUR_0XX0(PC_DARK_RED), MKCOLOUR_F00F), // TileType::Object
+	AndOr(MKCOLOUR_0000, MKCOLOUR_FFFF), // TileType::RampMouth
 };
 
 /** Colour masks for "Vehicles", "Industry", and "Vegetation" modes. */
@@ -393,6 +397,7 @@ static const EnumIndexArray<AndOr, TileType, TileType::MaxSize> _smallmap_vehicl
 	AndOr(MKCOLOUR_XXXX(PC_DARK_RED), MKCOLOUR_0000), // TileType::Industry
 	AndOr(MKCOLOUR_0000, MKCOLOUR_FFFF), // TileType::TunnelBridge
 	AndOr(MKCOLOUR_0XX0(PC_DARK_RED), MKCOLOUR_F00F), // TileType::Object
+	AndOr(MKCOLOUR_0000, MKCOLOUR_FFFF), // TileType::RampMouth
 };
 
 /** Mapping of tile type to importance of the tile (higher number means more interesting to show). */
@@ -408,6 +413,7 @@ static const EnumIndexArray<uint8_t, TileType, TileType::MaxSize> _tiletype_impo
 	6, // TileType::Industry
 	8, // TileType::TunnelBridge
 	2, // TileType::Object
+	8, // TileType::RampMouth
 };
 
 /**
@@ -477,7 +483,7 @@ static inline uint32_t GetSmallMapIndustriesPixels(TileIndex tile, TileType t)
  * @param t    Effective tile type of the tile (see #SmallMapWindow::GetTileColours).
  * @return The colour of tile  in the small map in mode "Routes"
  */
-static inline uint32_t GetSmallMapRoutesPixels(TileIndex tile, TileType t)
+uint32_t GetSmallMapRoutesPixels(TileIndex tile, TileType t)
 {
 	switch (t) {
 		case TileType::Station:
@@ -492,7 +498,7 @@ static inline uint32_t GetSmallMapRoutesPixels(TileIndex tile, TileType t)
 
 		case TileType::Railway: {
 			AndOr andor = {
-				MKCOLOUR_0XX0(GetRailTypeInfo(GetRailType(tile))->map_colour),
+				MKCOLOUR_0XX0(GetRailTypeInfo(GetTileRailType(tile))->map_colour),
 				_smallmap_contours_andor[t].mand
 			};
 
@@ -501,12 +507,11 @@ static inline uint32_t GetSmallMapRoutesPixels(TileIndex tile, TileType t)
 		}
 
 		case TileType::Road: {
-			const RoadTypeInfo *rti = nullptr;
-			if (GetRoadTypeRoad(tile) != INVALID_ROADTYPE) {
-				rti = GetRoadTypeInfo(GetRoadTypeRoad(tile));
-			} else {
-				rti = GetRoadTypeInfo(GetRoadTypeTram(tile));
-			}
+			/* The tile of a ramp's mouth holds no road of its own; the ramp's piece does. */
+			const bool mouth = IsRampMouthTile(tile);
+			RoadType rt = mouth ? GetRampRoadType(tile, RoadTramType::Road) : GetRoadTypeRoad(tile);
+			if (rt == INVALID_ROADTYPE) rt = mouth ? GetRampRoadType(tile, RoadTramType::Tram) : GetRoadTypeTram(tile);
+			const RoadTypeInfo *rti = GetRoadTypeInfo(rt);
 			if (rti != nullptr) {
 				AndOr andor = {
 					MKCOLOUR_0XX0(rti->map_colour),
@@ -599,7 +604,15 @@ uint32_t GetSmallMapOwnerPixels(TileIndex tile, TileType t, IncludeHeightmap inc
 {
 	Owner o;
 
-	switch (t) {
+	switch (IsRampMouthTile(tile) ? TileType::RampMouth : t) {
+		/* A mouth has no owner of its own; it is shown as its ramp's. */
+		case TileType::RampMouth: {
+			const UndergroundPiece *piece = GetRampPiece(tile);
+			o = piece->rail.tracks.Any() ? piece->rail.owner :
+					piece->road[to_underlying(GetRampRoadType(tile, RoadTramType::Road) != INVALID_ROADTYPE ? RoadTramType::Road : RoadTramType::Tram)].owner;
+			break;
+		}
+
 		case TileType::Void:     return MKCOLOUR_XXXX(PC_BLACK);
 		case TileType::Industry: return MKCOLOUR_XXXX(PC_DARK_GREY);
 		case TileType::House:    return MKCOLOUR_XXXX(PC_DARK_RED);
@@ -622,6 +635,186 @@ uint32_t GetSmallMapOwnerPixels(TileIndex tile, TileType t, IncludeHeightmap inc
 	}
 
 	return MKCOLOUR_XXXX(_legend_land_owners[_company_to_list_pos[o]].colour);
+}
+
+/**
+ * The areas of the small map that hold a tile of an industry. The areas are the squares of \a step tiles that start at
+ * \a origin, and each is named by how many squares it lies from there each way. Far out the map is read in part only,
+ * so that a small industry may be in an area of which no tile of it was read.
+ * @param industry The industry.
+ * @param origin A tile an area starts at; it may lie off the map.
+ * @param step Side of an area, in tiles.
+ * @param[out] areas The column and row of each area.
+ */
+void GetSmallMapIndustryAreas(const Industry &industry, Point origin, int step, std::vector<Point> &areas)
+{
+	areas.clear();
+	auto area = [step](int offset) { return (offset < 0 ? offset - step + 1 : offset) / step; };
+
+	const int left = static_cast<int>(TileX(industry.location.tile)) - origin.x;
+	const int top = static_cast<int>(TileY(industry.location.tile)) - origin.y;
+	const int right = left + industry.location.w - 1;
+	const int bottom = top + industry.location.h - 1;
+	/* An industry whose rectangle lies in one area has a tile there; only the others need their tiles looked at. */
+	const bool one_area = area(left) == area(right) && area(top) == area(bottom);
+
+	for (int row = area(top); row <= area(bottom); row++) {
+		for (int column = area(left); column <= area(right); column++) {
+			bool holds = one_area;
+			for (int y = std::max(top, row * step); !holds && y <= std::min(bottom, row * step + step - 1); y++) {
+				for (int x = std::max(left, column * step); !holds && x <= std::min(right, column * step + step - 1); x++) {
+					holds = industry.TileBelongsToIndustry(TileXY(origin.x + x, origin.y + y));
+				}
+			}
+			if (holds) areas.push_back({column, row});
+		}
+	}
+}
+
+/**
+ * What an industry is marked with at the steps of the small map that read only a part of the map.
+ * @param shown Whether the legend shows the industry's type.
+ * @param highlighted Whether the type is highlighted, as when the pointer is over it in the legend.
+ * @param highlight_state Whether the highlight is in the lit part of its blinking.
+ * @param map_colour The colour of the type.
+ * @return The colour of the mark, or nothing when the industry is not to be marked.
+ */
+std::optional<uint8_t> GetSmallMapIndustryMark(bool shown, bool highlighted, bool highlight_state, uint8_t map_colour)
+{
+	if (!shown) return std::nullopt;
+	if (!highlighted) return map_colour;
+	if (highlight_state) return PC_WHITE.p;
+	return std::nullopt;
+}
+
+/**
+ * Make room for the marks of the areas that hold a tile of the map, none of them marked.
+ * @param origin A tile an area starts at; it may lie off the map.
+ * @param map_size_x Width of the map in tiles.
+ * @param map_size_y Height of the map in tiles.
+ * @param step Side of an area, in tiles.
+ */
+void SmallMapIndustryMarks::Reset(Point origin, uint map_size_x, uint map_size_y, int step)
+{
+	auto area = [step](int offset) { return (offset < 0 ? offset - step + 1 : offset) / step; };
+
+	this->origin = origin;
+	this->first = {area(-origin.x), area(-origin.y)};
+	this->columns = area(static_cast<int>(map_size_x) - 1 - origin.x) - this->first.x + 1;
+	this->rows = area(static_cast<int>(map_size_y) - 1 - origin.y) - this->first.y + 1;
+	this->marks.assign(static_cast<size_t>(this->columns) * this->rows, std::nullopt);
+}
+
+/**
+ * Mark an area; a later mark of the same area takes the place of an earlier one.
+ * @param area Column and row of an area that holds a tile of the map.
+ * @param colour The colour of the mark.
+ */
+void SmallMapIndustryMarks::Set(Point area, uint8_t colour)
+{
+	this->marks[static_cast<size_t>(area.y - this->first.y) * this->columns + area.x - this->first.x] = colour;
+}
+
+/**
+ * Choose which town names to draw, so that no two overlap: the largest town first, then each next one that still fits.
+ * @param names All names that may be drawn, in any order.
+ * @return The towns whose names are drawn.
+ */
+std::vector<TownID> ChooseSmallMapTownNames(std::vector<SmallMapTownName> &&names)
+{
+	std::vector<TownID> chosen;
+	if (names.empty()) return chosen;
+
+	std::ranges::sort(names, [](const SmallMapTownName &a, const SmallMapTownName &b) {
+		return a.population != b.population ? a.population > b.population : a.town < b.town;
+	});
+
+	/* The chosen boxes are kept in the cell of a grid where their top left corner lies. As no box is larger than a
+	 * cell, a box can only overlap those of its own cell and of the cells around it. */
+	Rect corners{INT_MAX, INT_MAX, INT_MIN, INT_MIN};
+	int cell_width = 1;
+	int cell_height = 1;
+	for (const SmallMapTownName &name : names) {
+		corners = {std::min(corners.left, name.box.left), std::min(corners.top, name.box.top), std::max(corners.right, name.box.left), std::max(corners.bottom, name.box.top)};
+		cell_width = std::max(cell_width, name.box.Width());
+		cell_height = std::max(cell_height, name.box.Height());
+	}
+	const int columns = (corners.right - corners.left) / cell_width + 1;
+	const int rows = (corners.bottom - corners.top) / cell_height + 1;
+	std::vector<std::vector<Rect>> grid(columns * rows);
+
+	auto is_free = [&](const Rect &box, int column, int row) {
+		for (int y = std::max(0, row - 1); y <= std::min(rows - 1, row + 1); y++) {
+			for (int x = std::max(0, column - 1); x <= std::min(columns - 1, column + 1); x++) {
+				for (const Rect &other : grid[y * columns + x]) {
+					if (box.left <= other.right && other.left <= box.right && box.top <= other.bottom && other.top <= box.bottom) return false;
+				}
+			}
+		}
+		return true;
+	};
+
+	for (const SmallMapTownName &name : names) {
+		const int column = (name.box.left - corners.left) / cell_width;
+		const int row = (name.box.top - corners.top) / cell_height;
+		if (!is_free(name.box, column, row)) continue;
+		grid[row * columns + column].push_back(name.box);
+		chosen.push_back(name.town);
+	}
+	return chosen;
+}
+
+/**
+ * Make room for the colours of a map at a zoom step, forgetting all if either has changed.
+ * @param map_size_x Width of the map in tiles.
+ * @param map_size_y Height of the map in tiles.
+ * @param step Zoom step of the small map.
+ */
+void SmallMapColourCache::Resize(uint map_size_x, uint map_size_y, uint step)
+{
+	if (this->map_size_x == map_size_x && this->map_size_y == map_size_y && this->step == step) return;
+	assert(step >= 1 && step <= 16); // the start of an area within its square must fit in 4 bits each way
+
+	this->map_size_x = map_size_x;
+	this->map_size_y = map_size_y;
+	this->step = step;
+	this->columns = CeilDiv(map_size_x, step);
+	this->entries.assign(static_cast<size_t>(this->columns) * CeilDiv(map_size_y, step), {});
+}
+
+/**
+ * Get the colours of an area, if they have been read in this pass or the one before.
+ * @param x Column of the first tile of the area.
+ * @param y Row of the first tile of the area.
+ * @return The colours, or nothing when the area must be read.
+ */
+std::optional<uint32_t> SmallMapColourCache::Find(uint x, uint y) const
+{
+	const Entry &entry = this->entries[this->GetIndex(x, y)];
+	if ((entry.stamp & 0xFF) != this->GetSquareStart(x, y) || this->pass - (entry.stamp >> 8) > 1) return std::nullopt;
+	return entry.colours;
+}
+
+/**
+ * Keep the colours of an area that has just been read.
+ * @param x Column of the first tile of the area.
+ * @param y Row of the first tile of the area.
+ * @param colours The colours.
+ */
+void SmallMapColourCache::Store(uint x, uint y, uint32_t colours)
+{
+	this->entries[this->GetIndex(x, y)] = {colours, this->pass << 8 | this->GetSquareStart(x, y)};
+}
+
+/**
+ * Whether an area has been read in the current pass.
+ * @param x Column of the first tile of the area.
+ * @param y Row of the first tile of the area.
+ * @return True when it need not be read again in this pass.
+ */
+bool SmallMapColourCache::IsFromThisPass(uint x, uint y) const
+{
+	return this->entries[this->GetIndex(x, y)].stamp == (this->pass << 8 | this->GetSquareStart(x, y));
 }
 
 /** Vehicle colours in #SmallMapType::Vehicles mode. Indexed by #VehicleType. */
@@ -657,6 +850,13 @@ protected:
 	int zoom = 0; ///< Zoom level. Bigger number means more zoom-out (further away).
 
 	std::unique_ptr<LinkGraphOverlay> overlay{};
+
+	mutable SmallMapColourCache colours{}; ///< Colours of the areas of the map, from #SMALLMAP_CACHE_ZOOM up.
+	bool reading = false; ///< A pass reading #colours is under way.
+	int read_column = 0;  ///< The column of the map display the pass reads next.
+	mutable SmallMapRedrawCost redraw_cost{}; ///< How long a redraw of the map takes.
+	mutable SmallMapIndustryMarks industry_marks{}; ///< The marks of the industries, at #SMALLMAP_SPARSE_ZOOM.
+	mutable std::optional<std::vector<TownID>> town_names{}; ///< The towns whose names are drawn at #SMALLMAP_SPARSE_ZOOM.
 
 	/** Notify the industry chain window to stop sending newly selected industries. */
 	static void BreakIndustryChainLink()
@@ -829,6 +1029,7 @@ protected:
 	 */
 	void SwitchMapType(SmallMapType map_type)
 	{
+		this->ForgetColours();
 		this->RaiseWidget(WID_SM_CONTOUR + to_underlying(this->map_type));
 		this->map_type = map_type;
 		this->LowerWidget(WID_SM_CONTOUR + to_underlying(this->map_type));
@@ -885,8 +1086,8 @@ protected:
 		/* Find main viewport. */
 		const Viewport &vp = *GetMainWindow()->viewport;
 
-		Point upper_left_smallmap_coord  = InverseRemapCoords2(vp.virtual_left, vp.virtual_top);
-		Point lower_right_smallmap_coord = InverseRemapCoords2(vp.virtual_left + vp.virtual_width - 1, vp.virtual_top + vp.virtual_height - 1);
+		Point upper_left_smallmap_coord  = ViewportToMap(vp, vp.virtual_left, vp.virtual_top, false);
+		Point lower_right_smallmap_coord = ViewportToMap(vp, vp.virtual_left + vp.virtual_width - 1, vp.virtual_top + vp.virtual_height - 1, false);
 
 		Point upper_left = this->RemapTile(upper_left_smallmap_coord.x / (int)TILE_SIZE, upper_left_smallmap_coord.y / (int)TILE_SIZE);
 		upper_left.x -= this->subscroll;
@@ -899,6 +1100,128 @@ protected:
 
 		SmallMapWindow::DrawHorizMapIndicator(upper_left.x, lower_right.x, upper_left.y);
 		SmallMapWindow::DrawHorizMapIndicator(upper_left.x, lower_right.x, lower_right.y);
+	}
+
+	/**
+	 * Read from the map the colours of the area shown at one place of the small map.
+	 * @param xc Column of the first tile of the area, within the map.
+	 * @param yc Row of the first tile of the area, within the map.
+	 * @return The colours, or nothing when the area holds no tile to show.
+	 */
+	std::optional<uint32_t> ReadAreaColours(uint xc, uint yc) const
+	{
+		uint min_xy = _settings_game.construction.freeform_edges ? 1 : 0;
+
+		/* Construct tilearea covered by (xc, yc, xc + this->zoom, yc + this->zoom) such that it is within min_xy limits. */
+		TileArea ta;
+		if (min_xy == 1 && (xc == 0 || yc == 0)) {
+			if (this->zoom == 1) return std::nullopt; // The tile area is empty, don't draw anything.
+
+			ta = TileArea(TileXY(std::max(min_xy, xc), std::max(min_xy, yc)), this->zoom - (xc == 0), this->zoom - (yc == 0));
+		} else {
+			ta = TileArea(TileXY(xc, yc), this->zoom, this->zoom);
+		}
+		ta.ClampToMap(); // Clamp to map boundaries (may contain TileType::Void tiles!).
+
+		return this->GetTileColours(ta);
+	}
+
+	/**
+	 * Walk the columns of the small map that lie in a part of the display, from left to right.
+	 * @param dpi The part of the display.
+	 * @param func Called for each column with the position of its first pixels, the tile there, the number of its
+	 *             areas and the position after its last pixel.
+	 */
+	template <typename Tfunc>
+	void ForEachColumn(const DrawPixelInfo &dpi, Tfunc func) const
+	{
+		/* Which tile is displayed at (dpi.left, dpi.top)? */
+		int dx;
+		Point tile = this->PixelToTile(dpi.left, dpi.top, &dx);
+		int tile_x = this->scroll_x / (int)TILE_SIZE + tile.x;
+		int tile_y = this->scroll_y / (int)TILE_SIZE + tile.y;
+
+		int x = - dx - 4;
+		int y = 0;
+
+		for (;;) {
+			/* Distance from left edge */
+			if (x >= -3) {
+				if (x >= dpi.width) break; // Exit the loop.
+
+				int end_pos = std::min(dpi.width, x + 4);
+				int reps = (dpi.height - y + 1) / 2; // Number of lines.
+				if (reps > 0) func(x, y, tile_x, tile_y, reps, end_pos);
+			}
+
+			if (y == 0) {
+				tile_y += this->zoom;
+				y++;
+			} else {
+				tile_x -= this->zoom;
+				y--;
+			}
+			x += 2;
+		}
+	}
+
+	/** Forget the colours read from the map, as what it shows has changed; the next redraw reads all it needs. */
+	void ForgetColours()
+	{
+		this->colours.Clear();
+		this->reading = false;
+		this->ForgetIndustryMarksAndTownNames();
+	}
+
+	/**
+	 * Forget what the sparse step keeps of the industries and the towns; the next draw finds it anew. A redraw of a
+	 * part of the map must not walk all of them, as vehicles moving behind the window cause many such redraws.
+	 */
+	void ForgetIndustryMarksAndTownNames()
+	{
+		this->industry_marks.Forget();
+		this->town_names.reset();
+	}
+
+	/**
+	 * Go on with the pass that reads the colours of the map shown, for a part of the time of one frame, so that the game
+	 * is never held for long. When the pass is done the map is redrawn.
+	 * @param delta_ms Time since the frame before.
+	 */
+	void ReadColours(uint delta_ms)
+	{
+		if (!this->reading) return;
+		if (this->IsShaded()) {
+			this->ForgetColours();
+			return;
+		}
+
+		const Rect r = this->GetWidget<NWidgetBase>(WID_SM_MAP)->GetCurrentRect().Shrink(WidgetDimensions::scaled.bevel);
+		DrawPixelInfo dpi{};
+		dpi.width = r.Width();
+		dpi.height = r.Height();
+
+		const auto end = std::chrono::steady_clock::now() + std::chrono::microseconds(GetSmallMapReadTime(delta_ms, Map::Size()));
+		this->colours.Resize(Map::SizeX(), Map::SizeY(), this->zoom);
+
+		int column = 0;
+		bool out_of_time = false;
+		this->ForEachColumn(dpi, [&](int, int, uint xc, uint yc, int reps, int) {
+			if (out_of_time || column++ < this->read_column) return;
+
+			for (; reps != 0; reps--, xc += this->zoom, yc += this->zoom) {
+				if (xc >= Map::MaxX() || yc >= Map::MaxY() || this->colours.IsFromThisPass(xc, yc)) continue;
+				if (const auto val = this->ReadAreaColours(xc, yc); val.has_value()) this->colours.Store(xc, yc, *val);
+			}
+			this->read_column = column;
+			out_of_time = std::chrono::steady_clock::now() >= end;
+		});
+
+		if (!out_of_time) {
+			this->reading = false;
+			this->UpdateLinks();
+			this->SetDirty();
+		}
 	}
 
 	/**
@@ -917,7 +1240,7 @@ protected:
 	void DrawSmallMapColumn(void *dst, uint xc, uint yc, int pitch, int reps, int start_pos, int end_pos, Blitter *blitter) const
 	{
 		void *dst_ptr_abs_end = blitter->MoveTo(_screen.dst_ptr, 0, _screen.height);
-		uint min_xy = _settings_game.construction.freeform_edges ? 1 : 0;
+		const bool keep = this->zoom >= SMALLMAP_CACHE_ZOOM;
 
 		do {
 			/* Check if the tile (xc,yc) is within the map range */
@@ -927,18 +1250,15 @@ protected:
 			if (dst < _screen.dst_ptr) continue;
 			if (dst >= dst_ptr_abs_end) continue;
 
-			/* Construct tilearea covered by (xc, yc, xc + this->zoom, yc + this->zoom) such that it is within min_xy limits. */
-			TileArea ta;
-			if (min_xy == 1 && (xc == 0 || yc == 0)) {
-				if (this->zoom == 1) continue; // The tile area is empty, don't draw anything.
-
-				ta = TileArea(TileXY(std::max(min_xy, xc), std::max(min_xy, yc)), this->zoom - (xc == 0), this->zoom - (yc == 0));
-			} else {
-				ta = TileArea(TileXY(xc, yc), this->zoom, this->zoom);
+			std::optional<uint32_t> colours_here;
+			if (keep) colours_here = this->colours.Find(xc, yc);
+			if (!colours_here.has_value()) {
+				colours_here = this->ReadAreaColours(xc, yc);
+				if (!colours_here.has_value()) continue;
+				if (keep) this->colours.Store(xc, yc, *colours_here);
 			}
-			ta.ClampToMap(); // Clamp to map boundaries (may contain TileType::Void tiles!).
 
-			uint32_t val = this->GetTileColours(ta);
+			uint32_t val = *colours_here;
 			uint8_t *val8 = (uint8_t *)&val;
 			int idx = std::max(0, -start_pos);
 			for (int pos = std::max(0, start_pos); pos < end_pos; pos++) {
@@ -947,6 +1267,45 @@ protected:
 			}
 		/* Switch to next tile in the column */
 		} while (xc += this->zoom, yc += this->zoom, dst = blitter->MoveTo(dst, pitch, 0), --reps != 0);
+	}
+
+	/**
+	 * Find the marks of the industries the legend shows. Highlighted ones come last, so that their blinking shows where
+	 * an area holds others too.
+	 * @param origin A tile an area starts at.
+	 */
+	void FindIndustryMarks(Point origin) const
+	{
+		this->industry_marks.Reset(origin, Map::SizeX(), Map::SizeY(), this->zoom);
+		std::vector<Point> areas;
+
+		for (const bool highlighted : {false, true}) {
+			for (const Industry *i : Industry::Iterate()) {
+				if ((i->type == _smallmap_industry_highlight) != highlighted) continue;
+				const bool shown = _legend_from_industries[_industry_to_list_pos[i->type]].show_on_map;
+				const auto colour = GetSmallMapIndustryMark(shown, highlighted, _smallmap_industry_highlight_state, GetIndustrySpec(i->type)->map_colour.p);
+				if (!colour.has_value()) continue;
+
+				GetSmallMapIndustryAreas(*i, origin, this->zoom, areas);
+				for (const Point area : areas) this->industry_marks.Set(area, *colour);
+			}
+		}
+	}
+
+	/**
+	 * Marks the industries the legend shows, over the colours of a step that reads only a part of the map and so misses
+	 * small ones.
+	 * @param dpi the part of the smallmap to be drawn into
+	 * @param blitter current blitter
+	 */
+	void DrawIndustryMarks(const DrawPixelInfo *dpi, Blitter *blitter) const
+	{
+		const Point origin = {this->scroll_x / (int)TILE_SIZE, this->scroll_y / (int)TILE_SIZE};
+		if (!this->industry_marks.IsFor(origin)) this->FindIndustryMarks(origin);
+
+		this->industry_marks.ForEachPixel(dpi->left, dpi->top, dpi->width, dpi->height, this->subscroll, [&](int x, int y, uint8_t colour) {
+			blitter->SetPixel(dpi->dst_ptr, x, y, PixelColour{colour});
+		});
 	}
 
 	/**
@@ -959,6 +1318,8 @@ protected:
 		for (const Vehicle *v : Vehicle::Iterate()) {
 			if (v->type == VehicleType::Effect) continue;
 			if (v->vehstatus.Any({VehState::Hidden, VehState::Unclickable})) continue;
+			/* The small map is the surface seen from above: a train below is out of sight, as in a tunnel. */
+			if (v->level != MapLevel::Surface) continue;
 
 			/* Remap into flat coordinates. */
 			Point pt = this->RemapTile(v->x_pos / (int)TILE_SIZE, v->y_pos / (int)TILE_SIZE);
@@ -995,20 +1356,60 @@ protected:
 	 */
 	void DrawTowns(const DrawPixelInfo *dpi, const int vertical_padding) const
 	{
-		for (const Town *t : Town::Iterate()) {
-			/* Remap the town coordinate */
-			Point pt = this->RemapTile(TileX(t->xy), TileY(t->xy));
-			int x = pt.x - this->subscroll - (t->cache.sign.width_small >> 1);
-			int y = pt.y + vertical_padding;
+		if (this->zoom != SMALLMAP_SPARSE_ZOOM) {
+			for (const Town *t : Town::Iterate()) this->DrawTownName(dpi, t, vertical_padding);
+			return;
+		}
 
-			/* Check if the town sign is within bounds */
-			if (x + t->cache.sign.width_small > dpi->left &&
-					x < dpi->left + dpi->width &&
-					y + GetCharacterHeight(FontSize::Small) > dpi->top &&
-					y < dpi->top + dpi->height) {
-				/* And draw it. */
-				DrawString(x, x + t->cache.sign.width_small, y, GetString(STR_SMALLMAP_TOWN, t->index));
-			}
+		/* At the widest step all names would cover the map, so only those of the largest towns that fit are drawn. A town
+		 * kept from an earlier choice may be gone by now. */
+		if (!this->town_names.has_value()) this->town_names = this->ChooseTownNames();
+		for (TownID town : *this->town_names) {
+			const Town *t = Town::GetIfValid(town);
+			if (t != nullptr) this->DrawTownName(dpi, t, vertical_padding);
+		}
+	}
+
+	/**
+	 * Choose the town names to draw at the sparse step.
+	 * @return The towns whose names are drawn.
+	 */
+	std::vector<TownID> ChooseTownNames() const
+	{
+		/* They are chosen over the whole map at positions that do not depend on the scroll, so that scrolling changes
+		 * none. A name can be drawn up to 4 pixels across and 2 down from where it was compared, as RemapTile() rounds
+		 * after taking the scroll off; the space kept free covers that. */
+		const int gap_x = 4 + ScaleGUITrad(6);
+		const int gap_y = 2 + ScaleGUITrad(2);
+		std::vector<SmallMapTownName> names;
+		for (const Town *t : Town::Iterate()) {
+			const Point pt = SmallmapRemapCoords(TileX(t->xy) / this->zoom, TileY(t->xy) / this->zoom);
+			const int x = pt.x - (t->cache.sign.width[MapLevel::Surface].width_small >> 1);
+			names.push_back({t->cache.population, t->index, {x, pt.y, x + t->cache.sign.width[MapLevel::Surface].width_small - 1 + gap_x, pt.y + GetCharacterHeight(FontSize::Small) - 1 + gap_y}});
+		}
+		return ChooseSmallMapTownNames(std::move(names));
+	}
+
+	/**
+	 * Draws the name of one town on the smallmap, if it is in the part to be drawn.
+	 * @param dpi the part of the smallmap to be drawn into
+	 * @param t The town.
+	 * @param vertical_padding The amount to show the name below the town.
+	 */
+	void DrawTownName(const DrawPixelInfo *dpi, const Town *t, const int vertical_padding) const
+	{
+		/* Remap the town coordinate */
+		Point pt = this->RemapTile(TileX(t->xy), TileY(t->xy));
+		int x = pt.x - this->subscroll - (t->cache.sign.width[MapLevel::Surface].width_small >> 1);
+		int y = pt.y + vertical_padding;
+
+		/* Check if the town sign is within bounds */
+		if (x + t->cache.sign.width[MapLevel::Surface].width_small > dpi->left &&
+				x < dpi->left + dpi->width &&
+				y + GetCharacterHeight(FontSize::Small) > dpi->top &&
+				y < dpi->top + dpi->height) {
+			/* And draw it. */
+			DrawString(x, x + t->cache.sign.width[MapLevel::Surface].width_small, y, GetString(STR_SMALLMAP_TOWN, t->index));
 		}
 	}
 
@@ -1065,6 +1466,7 @@ protected:
 	 */
 	void DrawSmallMap(DrawPixelInfo *dpi) const
 	{
+		const auto start = std::chrono::steady_clock::now();
 		Blitter *blitter = BlitterFactory::GetCurrentBlitter();
 		AutoRestoreBackup dpi_backup(_cur_dpi, dpi);
 
@@ -1072,40 +1474,12 @@ protected:
 		const PixelColour map_clear_color = (_settings_game.construction.freeform_edges ? PC_BLACK : PC_WATER);
 		GfxFillRect(dpi->left, dpi->top, dpi->left + dpi->width - 1, dpi->top + dpi->height - 1, map_clear_color);
 
-		/* Which tile is displayed at (dpi->left, dpi->top)? */
-		int dx;
-		Point tile = this->PixelToTile(dpi->left, dpi->top, &dx);
-		int tile_x = this->scroll_x / (int)TILE_SIZE + tile.x;
-		int tile_y = this->scroll_y / (int)TILE_SIZE + tile.y;
+		if (this->zoom >= SMALLMAP_CACHE_ZOOM) this->colours.Resize(Map::SizeX(), Map::SizeY(), this->zoom);
+		this->ForEachColumn(*dpi, [&](int x, int y, uint tile_x, uint tile_y, int reps, int end_pos) {
+			this->DrawSmallMapColumn(blitter->MoveTo(dpi->dst_ptr, x, y), tile_x, tile_y, dpi->pitch * 2, reps, x, end_pos, blitter);
+		});
 
-		void *ptr = blitter->MoveTo(dpi->dst_ptr, -dx - 4, 0);
-		int x = - dx - 4;
-		int y = 0;
-
-		for (;;) {
-			/* Distance from left edge */
-			if (x >= -3) {
-				if (x >= dpi->width) break; // Exit the loop.
-
-				int end_pos = std::min(dpi->width, x + 4);
-				int reps = (dpi->height - y + 1) / 2; // Number of lines.
-				if (reps > 0) {
-					this->DrawSmallMapColumn(ptr, tile_x, tile_y, dpi->pitch * 2, reps, x, end_pos, blitter);
-				}
-			}
-
-			if (y == 0) {
-				tile_y += this->zoom;
-				y++;
-				ptr = blitter->MoveTo(ptr, 0, 1);
-			} else {
-				tile_x -= this->zoom;
-				y--;
-				ptr = blitter->MoveTo(ptr, 0, -1);
-			}
-			ptr = blitter->MoveTo(ptr, 2, 0);
-			x += 2;
-		}
+		if (this->map_type == SmallMapType::Industries && this->zoom == SMALLMAP_SPARSE_ZOOM) this->DrawIndustryMarks(dpi, blitter);
 
 		/* Draw vehicles */
 		if (this->map_type == SmallMapType::Contour || this->map_type == SmallMapType::Vehicles) this->DrawVehicles(dpi, blitter);
@@ -1123,6 +1497,8 @@ protected:
 
 		/* Draw map indicators */
 		this->DrawMapIndicators();
+
+		this->redraw_cost.Add(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start), dpi->width * dpi->height);
 	}
 
 	/**
@@ -1217,7 +1593,7 @@ protected:
 	 */
 	void SetZoomLevel(ZoomLevelChange change, const Point *zoom_pt)
 	{
-		static const int zoomlevels[] = {1, 2, 4, 6, 8}; // Available zoom levels. Bigger number means more zoom-out (further away).
+		static const int zoomlevels[] = {1, 2, 4, 6, 8, SMALLMAP_SPARSE_ZOOM}; // Available zoom levels. Bigger number means more zoom-out (further away).
 		static const int MIN_ZOOM_INDEX = 0;
 		static const int MAX_ZOOM_INDEX = lengthof(zoomlevels) - 1;
 
@@ -1246,6 +1622,7 @@ protected:
 
 		if (new_index != cur_index) {
 			this->zoom = zoomlevels[new_index];
+			this->reading = false;
 			if (cur_index >= 0) {
 				Point new_tile = this->PixelToTile(zoom_pt->x, zoom_pt->y, &sub);
 				this->SetNewScroll(this->scroll_x + (tile.x - new_tile.x) * TILE_SIZE,
@@ -1333,47 +1710,60 @@ protected:
 		TileIndex tile = INVALID_TILE; // Position of the most important tile.
 		TileType et = TileType::Void;         // Effective tile type at that position.
 
-		for (TileIndex ti : ta) {
-			TileType ttype = GetTileType(ti);
+		/* At the sparse step only a quarter of the tiles are read. An area narrower than the pattern, at the edge of the
+		 * map, is read whole, as it could hold no tile of the pattern. */
+		const bool sparse = this->zoom == SMALLMAP_SPARSE_ZOOM && ta.w >= 4 && ta.h >= 4;
+		const uint left = TileX(ta.tile);
 
-			switch (ttype) {
-				case TileType::TunnelBridge: {
-					TransportType tt = GetTunnelBridgeTransportType(ti);
+		for (uint y = TileY(ta.tile), bottom = y + ta.h; y < bottom; y++) {
+			const uint first = sparse ? left + ((GetSmallMapReadColumn(y) - left) & 3) : left;
+			for (uint x = first; x < left + ta.w; x += sparse ? 4 : 1) {
+				const TileIndex ti = TileXY(x, y);
+				TileType ttype = GetTileType(ti);
 
-					switch (tt) {
-						case TransportType::Rail: ttype = TileType::Railway; break;
-						case TransportType::Road: ttype = TileType::Road; break;
-						default: ttype = TileType::Water; break;
+				switch (ttype) {
+					case TileType::TunnelBridge: {
+						TransportType tt = GetTunnelBridgeTransportType(ti);
+
+						switch (tt) {
+							case TransportType::Rail: ttype = TileType::Railway; break;
+							case TransportType::Road: ttype = TileType::Road; break;
+							default: ttype = TileType::Water; break;
+						}
+						break;
 					}
-					break;
+
+					case TileType::RampMouth:
+						ttype = GetRampPiece(ti)->rail.tracks.Any() ? TileType::Railway : TileType::Road;
+						break;
+
+					case TileType::Industry:
+						/* Special handling of industries while in "Industries" smallmap view. */
+						if (this->map_type == SmallMapType::Industries) {
+							/* If industry is allowed to be seen, use its colour on the map.
+							 * This has the highest priority above any value in _tiletype_importance. */
+							IndustryType type = Industry::GetByTile(ti)->type;
+							if (_legend_from_industries[_industry_to_list_pos[type]].show_on_map) {
+								if (type == _smallmap_industry_highlight) {
+									if (_smallmap_industry_highlight_state) return MKCOLOUR_XXXX(PC_WHITE);
+								} else {
+									return GetIndustrySpec(type)->map_colour.p * 0x01010101;
+								}
+							}
+							/* Otherwise make it disappear */
+							ttype = IsTileOnWater(ti) ? TileType::Water : TileType::Clear;
+						}
+						break;
+
+					default:
+						break;
 				}
 
-				case TileType::Industry:
-					/* Special handling of industries while in "Industries" smallmap view. */
-					if (this->map_type == SmallMapType::Industries) {
-						/* If industry is allowed to be seen, use its colour on the map.
-						 * This has the highest priority above any value in _tiletype_importance. */
-						IndustryType type = Industry::GetByTile(ti)->type;
-						if (_legend_from_industries[_industry_to_list_pos[type]].show_on_map) {
-							if (type == _smallmap_industry_highlight) {
-								if (_smallmap_industry_highlight_state) return MKCOLOUR_XXXX(PC_WHITE);
-							} else {
-								return GetIndustrySpec(type)->map_colour.p * 0x01010101;
-							}
-						}
-						/* Otherwise make it disappear */
-						ttype = IsTileOnWater(ti) ? TileType::Water : TileType::Clear;
-					}
-					break;
-
-				default:
-					break;
-			}
-
-			if (_tiletype_importance[ttype] > importance) {
-				importance = _tiletype_importance[ttype];
-				tile = ti;
-				et = ttype;
+				if (_tiletype_importance[ttype] > importance) {
+					importance = _tiletype_importance[ttype];
+					tile = ti;
+					et = ttype;
+				}
 			}
 		}
 
@@ -1444,6 +1834,7 @@ protected:
 
 		_smallmap_industry_highlight_state = !_smallmap_industry_highlight_state;
 
+		this->ForgetColours();
 		this->UpdateLinks();
 		this->SetDirty();
 	}
@@ -1452,6 +1843,20 @@ protected:
 	void ForceRefresh()
 	{
 		if (_smallmap_industry_highlight != IT_INVALID) return;
+
+		this->ForgetIndustryMarksAndTownNames();
+
+		/* Far out, a redraw that reads the whole map holds the game, so the map is first read over several frames. */
+		if (this->zoom >= SMALLMAP_CACHE_ZOOM) {
+			if (!this->reading) {
+				this->colours.StartPass();
+				this->read_column = 0;
+				this->reading = true;
+			}
+			/* A short redraw is also done now, so that the view frame and the vehicles do not wait for the pass. */
+			if (this->redraw_cost.IsShort()) this->SetDirty();
+			return;
+		}
 
 		this->UpdateLinks();
 		this->SetDirty();
@@ -1488,7 +1893,7 @@ public:
 	void SmallMapCenterOnCurrentPos()
 	{
 		const Viewport &vp = *GetMainWindow()->viewport;
-		Point viewport_center = InverseRemapCoords2(vp.virtual_left + vp.virtual_width / 2, vp.virtual_top + vp.virtual_height / 2);
+		Point viewport_center = ViewportToMap(vp, vp.virtual_left + vp.virtual_width / 2, vp.virtual_top + vp.virtual_height / 2, false);
 
 		int sub;
 		const NWidgetBase *wid = this->GetWidget<NWidgetBase>(WID_SM_MAP);
@@ -1534,6 +1939,9 @@ public:
 
 	void OnInit() override
 	{
+		/* Such as after a change of language, which rebuilds the legends that say what the map shows. */
+		this->ForgetColours();
+
 		uint min_width = 0;
 		this->min_number_of_columns = INDUSTRY_MIN_NUMBER_OF_COLUMNS;
 		this->min_number_of_fixed_rows = lengthof(_linkstat_colours_in_legenda);
@@ -1587,6 +1995,15 @@ public:
 
 		/* Cached string widths of industry names in the smallmap. Calculation is deferred to DrawIndustryNames(). */
 		std::fill(std::begin(_industry_to_name_string_width), std::end(_industry_to_name_string_width), 0);
+	}
+
+	void OnRealtimeTick(uint delta_ms) override
+	{
+		/* The frame before has been drawn by now. */
+		const Rect map = this->GetWidget<NWidgetBase>(WID_SM_MAP)->GetCurrentRect().Shrink(WidgetDimensions::scaled.bevel);
+		this->redraw_cost.EndFrame(map.Width() * map.Height());
+
+		this->ReadColours(delta_ms);
 	}
 
 	void OnPaint() override
@@ -1780,6 +2197,7 @@ public:
 							this->SelectLegendItem(click_pos, _legend_land_owners, _smallmap_company_count, NUM_NO_COMPANY_ENTRIES);
 						}
 					}
+					this->ForgetColours();
 					this->SetDirty();
 				}
 				break;
@@ -1805,6 +2223,7 @@ public:
 					tbl->show_on_map = (widget == WID_SM_ENABLE_ALL);
 				}
 				if (this->map_type == SmallMapType::LinkStats) this->SetOverlayCargoMask();
+				this->ForgetColours();
 				this->SetDirty();
 				break;
 			}
@@ -1812,6 +2231,7 @@ public:
 			case WID_SM_SHOW_HEIGHT: // Enable/disable showing of heightmap.
 				_smallmap_show_heightmap = !_smallmap_show_heightmap;
 				this->SetWidgetLoweredState(WID_SM_SHOW_HEIGHT, _smallmap_show_heightmap);
+				this->ForgetColours();
 				this->SetDirty();
 				break;
 		}
@@ -1851,6 +2271,7 @@ public:
 
 			default: NOT_REACHED();
 		}
+		this->ForgetColours();
 		this->SetDirty();
 	}
 
@@ -1898,6 +2319,7 @@ public:
 		if (new_highlight != _smallmap_industry_highlight) {
 			_smallmap_industry_highlight = new_highlight;
 			_smallmap_industry_highlight_state = true;
+			this->ForgetColours();
 			this->SetDirty();
 		}
 	}

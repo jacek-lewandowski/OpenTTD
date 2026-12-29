@@ -62,4 +62,5 @@
 - Richard Wheeler (zephyris) - OpenTTD TrueType font
 - All Translators - For their support to make OpenTTD a truly international game
 - Bug Reporters - Thanks for all bug reports
+- Sebastian (JeroXFIN) - Underground track, roads, ramps, signals and station platforms: parts of the "OpenTTD Metro" fork (github.com/JeroXFIN/OpenTTD, GNU GPL v2)
 - Chris Sawyer - For an amazing game!

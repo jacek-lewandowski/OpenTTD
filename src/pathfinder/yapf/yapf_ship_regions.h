@@ -15,6 +15,12 @@
 
 struct Ship;
 
+/**
+ * How many nodes the search through the water regions may visit.
+ * @param map_size The number of tiles of the map.
+ */
+int GetShipRegionNodeLimit(uint map_size);
+
 std::vector<WaterRegionPatchDesc> YapfShipFindWaterRegionPath(const Ship *v, TileIndex start_tile, int max_returned_path_length);
 
 #endif /* YAPF_SHIP_REGIONS_H */

@@ -85,6 +85,7 @@ if(GIT_FOUND AND EXISTS "${CMAKE_SOURCE_DIR}/.git")
     endif()
 
     # Set the version string
+    # READ OUTSIDE: other players' builds compare it; for a fork release it is the bigmaps-<number> tag.
     if(NOT TAG STREQUAL "")
         set(REV_VERSION "${TAG}")
         set(REV_ISTAG 1)
@@ -114,13 +115,8 @@ elseif(EXISTS "${CMAKE_SOURCE_DIR}/.ottdrev")
     list(GET OTTDREV 4 REV_ISTAG)
     list(GET OTTDREV 5 REV_ISSTABLETAG)
 else()
-    message(WARNING "No version detected; this build will NOT be network compatible")
-    set(REV_VERSION "norev0000")
-    set(REV_ISODATE "19700101")
-    set(REV_MODIFIED 1)
-    set(REV_HASH "unknown")
-    set(REV_ISTAG 0)
-    set(REV_ISSTABLETAG 0)
+    # Two such builds would accept each other in network play, whatever they were made of.
+    message(FATAL_ERROR "No version detected: this needs git and a git clone, or a source tree with .ottdrev")
 endif()
 
 # Extract REV_YEAR and REV_DATE from REV_ISODATE

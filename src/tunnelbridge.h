@@ -10,8 +10,14 @@
 #ifndef TUNNELBRIDGE_H
 #define TUNNELBRIDGE_H
 
+#include "direction_type.h"
 #include "map_func.h"
+#include "rail_type.h"
+#include "road_type.h"
 #include "tile_map.h"
+#include "transport_type.h"
+
+struct TileInfo;
 
 void MarkBridgeDirty(TileIndex begin, TileIndex end, DiagDirection direction, uint bridge_height);
 void MarkBridgeDirty(TileIndex tile);
@@ -45,5 +51,7 @@ inline void SetTunnelBridgeOwner(TileIndex begin, TileIndex end, Owner owner)
 }
 
 extern TileIndex _build_tunnel_endtile;
+
+void DrawTunnelMouth(TileInfo *ti, DiagDirection tunnelbridge_direction, TransportType transport_type, RailType railtype, RoadType road_rt, RoadType tram_rt, bool snow_or_desert, bool reserved);
 
 #endif /* TUNNELBRIDGE_H */

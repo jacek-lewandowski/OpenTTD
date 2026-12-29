@@ -20,6 +20,7 @@
 #include "ai/ai.hpp"
 #include "aircraft.h"
 #include "train.h"
+#include "underground/rail_location.h"
 #include "newgrf_engine.h"
 #include "engine_base.h"
 #include "ground_vehicle.hpp"
@@ -63,6 +64,7 @@
 
 #include "table/strings.h"
 #include "table/pricebase.h"
+#include "underground/underground_company.h"
 
 #include "safeguards.h"
 
@@ -464,6 +466,8 @@ void ChangeOwnershipOfCompanyItems(Owner old_owner, Owner new_owner)
 
 	/*  Change ownership of tiles */
 	{
+		ChangeUndergroundOwner(old_owner, new_owner);
+
 		for (const auto tile : Map::Iterate()) {
 			ChangeTileOwner(tile, old_owner, new_owner);
 		}
@@ -476,12 +480,13 @@ void ChangeOwnershipOfCompanyItems(Owner old_owner, Owner new_owner)
 			for (const auto tile : Map::Iterate()) {
 				if (IsTileType(tile, TileType::Railway) && IsTileOwner(tile, new_owner) && HasSignals(tile)) {
 					for (Track track : GetTrackBits(tile)) {
-						if (IsSignalPresent(tile, SignalOnTrack(track))) AddTrackToSignalBuffer(tile, track, new_owner);
+						if (IsSignalPresent(tile, SignalOnTrack(track))) AddTrackToSignalBuffer(OnSurface(tile), track, new_owner);
 					}
 				} else if (IsLevelCrossingTile(tile) && IsTileOwner(tile, new_owner)) {
 					UpdateLevelCrossing(tile);
 				}
 			}
+			AddUndergroundSignalsToBuffer(new_owner);
 		}
 
 		/* update signals in buffer */
@@ -1577,14 +1582,13 @@ static void ReserveConsist(Station *st, Vehicle *u, CargoArray *consist_capleft,
  * Update the vehicle's load_unload_ticks, the time it will wait until it tries to load or unload
  * again. Adjust for overhang of trains and set it at least to 1.
  * @param front The vehicle to be updated.
- * @param st The station the vehicle is loading at.
  * @param ticks The time it would normally wait, based on cargo loaded and unloaded.
  */
-static void UpdateLoadUnloadTicks(Vehicle *front, const Station *st, int ticks)
+static void UpdateLoadUnloadTicks(Vehicle *front, int ticks)
 {
 	if (front->type == VehicleType::Train && _settings_game.order.station_length_loading_penalty) {
 		/* Each platform tile is worth 2 rail vehicles. */
-		int overhang = front->GetGroundVehicleCache()->cached_total_length - st->GetPlatformLength(front->GetMovingFront()->tile) * TILE_SIZE;
+		int overhang = front->GetGroundVehicleCache()->cached_total_length - GetRailPlatformLength(front->GetMovingFront()->GetLocation()) * TILE_SIZE;
 		if (overhang > 0) {
 			ticks <<= 1;
 			ticks += (overhang * ticks) / 8;
@@ -1620,7 +1624,7 @@ static void LoadUnloadVehicle(Vehicle *front)
 	if (front->load_unload_ticks != 0) return;
 
 	const Vehicle *moving_front = front->GetMovingFront();
-	if (front->type == VehicleType::Train && (!IsTileType(moving_front->tile, TileType::Station) || GetStationIndex(moving_front->tile) != st->index)) {
+	if (front->type == VehicleType::Train && GetStationIndexAt(moving_front->GetLocation()) != st->index) {
 		/* The train reversed in the station. Take the "easy" way
 		 * out and let the train just leave as it always did. */
 		front->vehicle_flags.Set(VehicleFlag::LoadingFinished);
@@ -1817,8 +1821,11 @@ static void LoadUnloadVehicle(Vehicle *front)
 
 	if (anything_loaded || anything_unloaded) {
 		if (front->type == VehicleType::Train) {
-			TriggerStationRandomisation(st, moving_front->tile, StationRandomTrigger::VehicleLoads);
-			TriggerStationAnimation(st, moving_front->tile, StationAnimationTrigger::VehicleLoads);
+			/* A platform below the surface has no add-on graphics to tell. */
+			if (moving_front->level == MapLevel::Surface) {
+				TriggerStationRandomisation(st, moving_front->tile, StationRandomTrigger::VehicleLoads);
+				TriggerStationAnimation(st, moving_front->tile, StationAnimationTrigger::VehicleLoads);
+			}
 		} else if (front->type == VehicleType::Road) {
 			TriggerRoadStopRandomisation(st, front->tile, StationRandomTrigger::VehicleLoads);
 			TriggerRoadStopAnimation(st, front->tile, StationAnimationTrigger::VehicleLoads);
@@ -1846,9 +1853,9 @@ static void LoadUnloadVehicle(Vehicle *front)
 			front->vehicle_flags.Set(VehicleFlag::StopLoading);
 		}
 
-		UpdateLoadUnloadTicks(front, st, new_load_unload_ticks);
+		UpdateLoadUnloadTicks(front, new_load_unload_ticks);
 	} else {
-		UpdateLoadUnloadTicks(front, st, 20); // We need the ticks for link refreshing.
+		UpdateLoadUnloadTicks(front, 20); // We need the ticks for link refreshing.
 		bool finished_loading = true;
 		if (front->current_order.IsFullLoadOrder()) {
 			if (front->current_order.GetLoadType() == OrderLoadType::FullLoadAny) {

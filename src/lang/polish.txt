@@ -701,6 +701,7 @@ STR_OSK_KEYBOARD_LAYOUT_CAPS                                    :~!@#$%^&*()_+|Q
 STR_MEASURE_LENGTH                                              :{BLACK}Długość: {NUM}
 STR_MEASURE_AREA                                                :{BLACK}Obszar: {NUM} x {NUM}
 STR_MEASURE_LENGTH_HEIGHTDIFF                                   :{BLACK}Długość: {NUM}{}Różnica wysokości: {HEIGHT}
+STR_MEASURE_RAMP                                                :{BLACK}Koszt: {CURRENCY_LONG}{}Długość: {NUM}
 STR_MEASURE_AREA_HEIGHTDIFF                                     :{BLACK}Obszar: {NUM} x {NUM}{}Różnica wysokości: {HEIGHT}
 
 
@@ -793,6 +794,8 @@ STR_TOOLBAR_TOOLTIP_SHOW_SOUND_MUSIC_WINDOW                     :{BLACK}Otwórz 
 STR_TOOLBAR_TOOLTIP_SHOW_LAST_MESSAGE_NEWS                      :{BLACK}Otwórz ostatnią wiadomość/ogłoszenie, historię wiadomości lub usuń wszystkie wiadomości
 STR_TOOLBAR_TOOLTIP_LAND_BLOCK_INFORMATION                      :{BLACK}Otwórz informacje o terenie, menu zrzutu obrazu, informacje o OpenTTD lub narzędzia dla deweloperów
 STR_TOOLBAR_TOOLTIP_SWITCH_TOOLBAR                              :{BLACK}Przełącz paski narzędzi
+STR_TOOLBAR_TOOLTIP_UNDERGROUND_VIEW                            :{BLACK}Przełącz między powierzchnią a podziemiem
+STR_TOOLBAR_TOOLTIP_BUILD_RAMP                                  :{BLACK}Zbuduj zjazd do podziemia. Użyj Shift, aby tylko wyświetlić szacunkowy koszt
 
 # Extra tooltips for the scenario editor toolbar
 STR_SCENEDIT_TOOLBAR_SAVE_SCENARIO_LOAD_SCENARIO_TOOLTIP        :{BLACK}Zapisz, wczytaj lub opuść edytor scenariuszy, zamknij program
@@ -839,6 +842,8 @@ STR_SETTINGS_MENU_STATION_NAMES_BUS                             :Przystanki auto
 STR_SETTINGS_MENU_STATION_NAMES_SHIP                            :Porty
 STR_SETTINGS_MENU_STATION_NAMES_PLANE                           :Lotniska
 STR_SETTINGS_MENU_STATION_NAMES_GHOST                           :Usunięte stacje
+STR_SETTINGS_MENU_STATION_NAMES_UNDERGROUND                     :Stacje podziemne
+STR_SETTINGS_MENU_STATION_NAMES_SURFACE                         :Stacje naziemne
 STR_SETTINGS_MENU_WAYPOINTS_DISPLAYED                           :Wyświetlanie nazw posterunków
 STR_SETTINGS_MENU_SIGNS_DISPLAYED                               :Wyświetlanie napisów
 STR_SETTINGS_MENU_SHOW_COMPETITOR_SIGNS                         :Wyświetlanie napisów i nazw rywali
@@ -2993,6 +2998,11 @@ STR_NETWORK_ERROR_NOCONNECTION                                  :Przekroczono li
 STR_NETWORK_ERROR_NEWGRF_MISMATCH                               :Nie można nawiązać połączenia z powodu niezgodności NewGRF
 STR_NETWORK_ERROR_DESYNC                                        :Błąd synchronizacji gry sieciowej
 STR_NETWORK_ERROR_LOSTCONNECTION                                :Utracono połączenie z grą sieciową
+STR_NETWORK_ERROR_LOST_BEFORE_MAP                               :Pobieranie mapy jeszcze się nie zaczęło
+STR_NETWORK_ERROR_LOST_DOWNLOADING                              :Podczas pobierania mapy: odebrano {BYTES}
+STR_NETWORK_ERROR_LOST_DOWNLOADING_OF                           :Podczas pobierania mapy: odebrano {BYTES} z {BYTES}
+STR_NETWORK_ERROR_LOST_LOADING                                  :Podczas wczytywania mapy: odebrano całość, {BYTES}
+STR_NETWORK_ERROR_LOST_CATCHING_UP                              :Podczas nadrabiania gry: odebrano całą mapę, {BYTES}
 STR_NETWORK_ERROR_SAVEGAMEERROR                                 :Nie można wczytać zapisanej gry
 STR_NETWORK_ERROR_SERVER_START                                  :Nie można uruchomić serwera
 STR_NETWORK_ERROR_SERVER_ERROR                                  :Wykryto błąd protokołu i połączenie zostało zakończone
@@ -3009,7 +3019,7 @@ STR_NETWORK_ERROR_CHEATER                                       :Ułatwienia są
 STR_NETWORK_ERROR_TOO_MANY_COMMANDS                             :Wysyłano zbyt wiele poleceń do serwera
 STR_NETWORK_ERROR_TIMEOUT_PASSWORD                              :Wpisywanie hasła trwało zbyt długo
 STR_NETWORK_ERROR_TIMEOUT_COMPUTER                              :Twój komputer jest zbyt wolny, by nadążyć za serwerem
-STR_NETWORK_ERROR_TIMEOUT_MAP                                   :Twój komputer zbyt długo pobierał mapę
+STR_NETWORK_ERROR_TIMEOUT_MAP                                   :Podczas pobierania mapy Twoje połączenie było zbyt wolne albo przestało działać
 STR_NETWORK_ERROR_TIMEOUT_JOIN                                  :Twój komputer zbyt długo łączył się z serwerem
 STR_NETWORK_ERROR_INVALID_CLIENT_NAME                           :Twoja nazwa gracza jest nieprawidłowa
 
@@ -3037,7 +3047,7 @@ STR_NETWORK_ERROR_CLIENT_SERVER_FULL                            :serwer jest pe�
 STR_NETWORK_ERROR_CLIENT_TOO_MANY_COMMANDS                      :wysyłał zbyt wiele komend
 STR_NETWORK_ERROR_CLIENT_TIMEOUT_PASSWORD                       :nie otrzymano hasła w odpowiednim czasie
 STR_NETWORK_ERROR_CLIENT_TIMEOUT_COMPUTER                       :przekroczono czas
-STR_NETWORK_ERROR_CLIENT_TIMEOUT_MAP                            :pobieranie mapy trwało zbyt długo
+STR_NETWORK_ERROR_CLIENT_TIMEOUT_MAP                            :zbyt wolne połączenie przy pobieraniu mapy
 STR_NETWORK_ERROR_CLIENT_TIMEOUT_JOIN                           :przetwarzanie mapy trwało za długo
 STR_NETWORK_ERROR_CLIENT_INVALID_CLIENT_NAME                    :nieprawidłowa nazwa klienta
 
@@ -3672,6 +3682,13 @@ STR_LAI_WATER_DESCRIPTION_COAST_ROCKS                           :Wybrzeże lub b
 
 STR_LAI_TUNNEL_DESCRIPTION_RAILROAD                             :Tunel kolejowy
 STR_LAI_TUNNEL_DESCRIPTION_ROAD                                 :Tunel drogowy
+STR_LAI_RAMP_DESCRIPTION_RAILROAD                               :Zjazd kolejowy
+STR_LAI_RAMP_DESCRIPTION_ROAD                                   :Zjazd drogowy
+STR_LAI_UNDERGROUND_RAILROAD                                    :Podziemny tor kolejowy
+STR_LAI_UNDERGROUND_ROAD                                        :Podziemna droga
+STR_LAI_UNDERGROUND_TRAMWAY                                     :Podziemne torowisko tramwajowe
+STR_LAI_UNDERGROUND_NOTHING                                     :Pod ziemią nic tu nie ma
+STR_LAI_UNDERGROUND_STATION                                     :Podziemna stacja kolejowa
 
 STR_LAI_BRIDGE_DESCRIPTION_RAIL_SUSPENSION_STEEL                :Podwieszany most kolejowy ze stali
 STR_LAI_BRIDGE_DESCRIPTION_RAIL_GIRDER_STEEL                    :Dźwigarowy most kolejowy ze stali
@@ -5718,6 +5735,7 @@ STR_ERROR_CAN_T_CONVERT_RAIL                                    :Nie można zmie
 
 # Road construction errors
 STR_ERROR_MUST_REMOVE_ROAD_FIRST                                :najpierw należy zburzyć drogę
+STR_ERROR_UNDERGROUND_SURFACE_TOOL                              :{WHITE}To narzędzie działa tylko na powierzchni
 STR_ERROR_ONEWAY_ROADS_CAN_T_HAVE_JUNCTION                      :drogi jednokierunkowe nie mogą mieć skrzyżowań
 STR_ERROR_CAN_T_BUILD_ROAD_HERE                                 :Nie można tutaj zbudować drogi...
 STR_ERROR_CAN_T_BUILD_TRAMWAY_HERE                              :Nie można tutaj zbudować torowiska...
@@ -5772,9 +5790,16 @@ STR_ERROR_BRIDGE_TOO_LOW_FOR_OBJECT                             :most jest o {HE
 
 # Tunnel related errors
 STR_ERROR_CAN_T_BUILD_TUNNEL_HERE                               :Nie można tutaj zbudować tunelu...
+STR_ERROR_CAN_T_BUILD_RAMP_HERE                                 :Nie można tutaj zbudować zjazdu...
 STR_ERROR_SITE_UNSUITABLE_FOR_TUNNEL                            :nieodpowiednie miejsce na wyjście tunelu
 STR_ERROR_MUST_DEMOLISH_TUNNEL_FIRST                            :najpierw należy zburzyć tunel
 STR_ERROR_ANOTHER_TUNNEL_IN_THE_WAY                             :inny tunel na drodze
+STR_ERROR_SITE_UNSUITABLE_FOR_RAMP                              :nieodpowiednie miejsce na zjazd
+STR_ERROR_MUST_REMOVE_RAMP_FIRST                                :najpierw należy usunąć zjazd
+STR_ERROR_ANOTHER_RAMP_IN_THE_WAY                               :inny zjazd na drodze
+STR_ERROR_UNDERGROUND_IN_THE_WAY                                :w tym miejscu pod ziemią już coś jest
+STR_ERROR_NOTHING_UNDERGROUND_HERE                              :pod ziemią nic tu nie ma
+STR_ERROR_RAMP_THROUGH_MAP_BORDER                               :zjazd kończyłby się poza mapą
 STR_ERROR_TUNNEL_THROUGH_MAP_BORDER                             :tunel kończyłby się poza mapą
 STR_ERROR_UNABLE_TO_EXCAVATE_LAND                               :nie można wydrążyć drugiego końca tunelu
 STR_ERROR_TUNNEL_TOO_LONG                                       :tunel jest za długi
@@ -6443,6 +6468,8 @@ STR_VIEWPORT_TOWN_POP                                           :{TOWN} ({COMMA}
 STR_VIEWPORT_TOWN_CITY                                          :{TOWN} {CITY_ICON}
 STR_VIEWPORT_TOWN_CITY_POP                                      :{TOWN} ({COMMA}) {CITY_ICON}
 STR_VIEWPORT_STATION                                            :{STATION} {STATION_FEATURES}
+STR_VIEWPORT_STATION_UNDERGROUND                                :{SIGN_UNDERGROUND} {STATION} {STATION_FEATURES}
+STR_VIEWPORT_STATION_SURFACE                                    :{SIGN_SURFACE} {STATION} {STATION_FEATURES}
 
 # Simple strings to get specific types of data
 STR_COMPANY_NAME                                                :{COMPANY}
@@ -6455,6 +6482,8 @@ STR_INDUSTRY_NAME                                               :{INDUSTRY}
 STR_PRESIDENT_NAME                                              :{PRESIDENT_NAME}
 STR_SIGN_NAME                                                   :{SIGN}
 STR_STATION_NAME                                                :{STATION}
+STR_STATION_NAME_UNDERGROUND                                    :{SIGN_UNDERGROUND} {STATION}
+STR_STATION_NAME_SURFACE                                        :{SIGN_SURFACE} {STATION}
 STR_TOWN_NAME                                                   :{TOWN}
 STR_VEHICLE_NAME                                                :{VEHICLE}
 STR_WAYPOINT_NAME                                               :{WAYPOINT}

@@ -41,7 +41,10 @@
 #include "timer/timer.h"
 #include "timer/timer_window.h"
 
+#include "underground/draw_test.h"
 #include "widgets/osk_widget.h"
+
+#include "underground/underground_ramp_gui.h"
 
 #include "table/strings.h"
 
@@ -1991,8 +1994,9 @@ static void HandlePlacePresize()
 	if (w == nullptr) return;
 
 	Point pt = GetTileBelowCursor();
-	if (pt.x == -1) {
+	if (pt.x == -1 || !w->GetPlacementLevels().Test(GetPlacementLevel())) {
 		_thd.selend.x = -1;
+		HideRampPreview();
 		return;
 	}
 
@@ -3229,7 +3233,9 @@ void UpdateWindows()
 	 * But still empty the invalidation queues above. */
 	if (_network_dedicated) return;
 
+	DrawTestBeforeDrawing();
 	DrawDirtyBlocks();
+	DrawTestAfterDrawing();
 
 	for (Window *w : Window::Iterate()) {
 		/* Update viewport only if window is not shaded. */

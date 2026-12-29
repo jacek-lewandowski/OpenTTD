@@ -381,7 +381,10 @@ static bool IsCloseToTown(TileIndex tile, uint dist)
 /** Resize the sign (label) of the town after it changes population. */
 void Town::UpdateVirtCoord()
 {
-	Point pt = RemapCoords2(TileX(this->xy) * TILE_SIZE, TileY(this->xy) * TILE_SIZE);
+	const int x = TileX(this->xy) * TILE_SIZE;
+	const int y = TileY(this->xy) * TILE_SIZE;
+	const int z = GetSlopePixelZ(x, y, false);
+	Point pt = RemapCoords(x, y, z);
 
 	if (this->cache.sign.kdtree_valid) _viewport_sign_kdtree.Remove(ViewportSignKdtreeItem::MakeTown(this->index));
 
@@ -392,7 +395,7 @@ void Town::UpdateVirtCoord()
 		town_string = GetString(_settings_client.gui.population_in_label ? STR_VIEWPORT_TOWN_POP : STR_TOWN_NAME, this->index, this->cache.population);
 	}
 
-	this->cache.sign.UpdatePosition(pt.x, pt.y - 24 * ZOOM_BASE,
+	this->cache.sign.UpdatePosition(pt.x, pt.y - 24 * ZOOM_BASE, z,
 		town_string,
 		GetString(STR_TOWN_NAME, this->index, this->cache.population)
 );
@@ -921,7 +924,8 @@ void OnTick_Town()
  */
 static RoadBits GetTownRoadBits(TileIndex tile)
 {
-	if (IsRoadDepotTile(tile) || IsBayRoadStopTile(tile)) return {};
+	/* A town does not build on from a ramp's mouth: it has no far end as a tunnel has. */
+	if (IsRoadDepotTile(tile) || IsBayRoadStopTile(tile) || IsTileType(tile, TileType::RampMouth)) return {};
 
 	return GetAnyRoadBits(tile, RoadTramType::Road, true);
 }
@@ -1742,6 +1746,7 @@ static bool CanFollowRoad(TileIndex tile, DiagDirection dir, TownExpandModes mod
 			case TileType::House:
 			case TileType::Industry:
 			case TileType::Object:
+			case TileType::RampMouth: // a road cannot run into a ramp's mouth
 				return false;
 
 			default:
